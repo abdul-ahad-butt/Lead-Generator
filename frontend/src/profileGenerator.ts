@@ -27,7 +27,7 @@ export async function generateProfiles({
   startingPhone = '',
   count = 100
 }: GeneratorParams): Promise<ProfileRecord[]> {
-  const backendUrl = 'https://backend.jerrystankas087.workers.dev';
+  const backendUrl = import.meta.env.VITE_API_URL?.replace(/\/$/, '') || 'https://lead-generator.abdulahadbutt420.workers.dev';
   
   // Define the columns expected by the backend to get all data
   const requestColumns = [
