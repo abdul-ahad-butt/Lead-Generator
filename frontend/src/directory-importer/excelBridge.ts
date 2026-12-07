@@ -1,20 +1,47 @@
 import * as XLSX from 'xlsx';
 import { exportProfilesToExcel, type ExportOptions } from '../excelExporter.ts';
 import type { ProfileRecord } from '../profileGenerator.ts';
-import type { DirectoryLead } from './types.ts';
-import { getProfilePhoneKeys, normalizePhoneDigits, normalizeWhitespace } from './deduplicator.ts';
+import type { DirectoryLead, ExtractableField } from './types.ts';
+import { getProfilePhoneKeys, normalizeWhitespace } from './deduplicator.ts';
 
 export interface CombinedExportOptions {
   fileName?: string;
   profilesSheetName?: string;
   directorySheetName?: string;
   appendDirectoryToProfilesSheet?: boolean;
+  selectedFields?: ExtractableField[];
 }
 
-const US_STATE_ZIP_PARSE_REGEX =
-  /\b([A-Z]{2})\s+(\d{5}(?:-\d{4})?)\b/;
+export interface SelectedExcelExportOptions {
+  fileName?: string;
+  sheetName?: string;
+}
 
-function splitName(fullName: string, companyOrFirm: string): {
+export interface DirectoryFieldDescriptor {
+  key: ExtractableField;
+  label: string;
+}
+
+export const DIRECTORY_FIELD_ORDER: DirectoryFieldDescriptor[] = [
+  { key: 'fullName', label: 'Full Name' },
+  { key: 'companyOrFirm', label: 'Company / Law Firm' },
+  { key: 'phone', label: 'Phone Number' },
+  { key: 'email', label: 'Email Address' },
+  { key: 'address', label: 'Physical Address' },
+  { key: 'sourceUrl', label: 'Source URL' },
+];
+
+type FreezeExtendedWorksheet = XLSX.WorkSheet & {
+  '!freeze'?: { xSplit: number; ySplit: number };
+  '!views'?: Array<{ state: string; xSplit: number; ySplit: number }>;
+};
+
+const US_STATE_ZIP_PARSE_REGEX = /\b([A-Z]{2})\s+(\d{5}(?:-\d{4})?)\b/;
+
+function splitName(
+  fullName: string,
+  companyOrFirm: string
+): {
   firstName: string;
   lastName: string;
 } {
@@ -101,12 +128,15 @@ function parseAddressParts(
 
 export function directoryLeadToProfileRecord(lead: DirectoryLead): ProfileRecord {
   const { firstName, lastName } = splitName(lead.fullName, lead.companyOrFirm);
-  const phoneKey = normalizePhoneDigits(lead.phone, lead.locale);
-  const rawPhone = phoneKey.includes(':') ? phoneKey.split(':')[1] : phoneKey;
+  const digitsOnly = lead.phone.replace(/\D/g, '');
+  const rawPhone =
+    lead.locale === 'US' && digitsOnly.length === 11 && digitsOnly.startsWith('1')
+      ? digitsOnly.slice(1)
+      : digitsOnly;
   const addrParts = parseAddressParts(lead.address, lead.locale);
 
   return {
-    rawPhone: rawPhone || lead.phone.replace(/\D/g, ''),
+    rawPhone,
     formattedPhone: lead.phone,
     phoneValid: Boolean(rawPhone.length >= 9),
     firstName,
@@ -133,16 +163,68 @@ export function mergeDirectoryLeadsIntoProfiles(
   const newProfiles: ProfileRecord[] = [];
   for (const lead of selectedDirectoryLeads) {
     if (lead.isDuplicate) continue;
-    const key = normalizePhoneDigits(lead.phone, lead.locale);
-    if (key && seenPhones.has(key)) continue;
-    if (key) seenPhones.add(key);
-    newProfiles.push(directoryLeadToProfileRecord(lead));
+    const candidateProfile = directoryLeadToProfileRecord(lead);
+    const candidateKeys = getProfilePhoneKeys(candidateProfile);
+    if (candidateKeys.some((key) => seenPhones.has(key))) continue;
+    for (const key of candidateKeys) seenPhones.add(key);
+    newProfiles.push(candidateProfile);
   }
 
   return {
     merged: [...existingProfiles, ...newProfiles],
     addedCount: newProfiles.length,
   };
+}
+
+function resolveSelectedDescriptors(
+  selectedFields?: ExtractableField[]
+): DirectoryFieldDescriptor[] {
+  if (!selectedFields || selectedFields.length === 0) {
+    return DIRECTORY_FIELD_ORDER;
+  }
+  const activeSet = new Set(selectedFields);
+  const ordered = DIRECTORY_FIELD_ORDER.filter((desc) => activeSet.has(desc.key));
+  return ordered.length > 0 ? ordered : DIRECTORY_FIELD_ORDER;
+}
+
+function buildTextCellSheet(
+  headers: string[],
+  dataRows: string[][],
+  clampWidths: boolean
+): FreezeExtendedWorksheet {
+  const aoa: string[][] = [headers, ...dataRows];
+  const worksheet = XLSX.utils.aoa_to_sheet(aoa) as FreezeExtendedWorksheet;
+
+  for (let r = 0; r < aoa.length; r++) {
+    for (let c = 0; c < headers.length; c++) {
+      const addr = XLSX.utils.encode_cell({ r, c });
+      const rawVal = aoa[r]?.[c] ?? '';
+      worksheet[addr] = {
+        v: String(rawVal),
+        t: 's',
+        z: '@',
+      };
+    }
+  }
+
+  worksheet['!cols'] = headers.map((header, colIdx) => {
+    const maxLen = Math.max(
+      header.length,
+      ...dataRows.map((row) => (row[colIdx] ? String(row[colIdx]).length : 0))
+    );
+    const padded = maxLen + 4;
+    return {
+      wch: clampWidths ? Math.max(14, Math.min(48, padded)) : Math.min(padded, 65),
+    };
+  });
+
+  if (worksheet['!ref']) {
+    worksheet['!autofilter'] = { ref: worksheet['!ref'] };
+  }
+  worksheet['!freeze'] = { xSplit: 0, ySplit: 1 };
+  worksheet['!views'] = [{ state: 'frozen', xSplit: 0, ySplit: 1 }];
+
+  return worksheet;
 }
 
 function autoFitColumns(rows: Record<string, string>[]): XLSX.ColInfo[] {
@@ -153,7 +235,7 @@ function autoFitColumns(rows: Record<string, string>[]): XLSX.ColInfo[] {
       header.length,
       ...rows.map((row) => (row[header] ? String(row[header]).length : 0))
     );
-    return { wch: Math.min(maxLen + 4, 65) };
+    return { wch: Math.max(14, Math.min(maxLen + 4, 48)) };
   });
 }
 
@@ -200,6 +282,139 @@ export function exportExistingProfilesUnchanged(
 }
 
 /**
+ * Builds an Excel workbook containing only selected directory lead fields with Google Sheets-safe text cells.
+ */
+export function buildSelectedDirectoryWorkbook(
+  directoryLeads: DirectoryLead[],
+  selectedFields: ExtractableField[],
+  options: SelectedExcelExportOptions = {}
+): XLSX.WorkBook {
+  const { sheetName = 'Directory Leads' } = options;
+  const descriptors = resolveSelectedDescriptors(selectedFields);
+  const headers = descriptors.map((d) => d.label);
+  const rows = directoryLeads.map((lead) =>
+    descriptors.map((d) => String(lead[d.key] ?? ''))
+  );
+
+  const worksheet = buildTextCellSheet(headers, rows, true);
+  const workbook = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(workbook, worksheet, sheetName);
+  return workbook;
+}
+
+export function exportSelectedDirectoryLeadsToExcel(
+  directoryLeads: DirectoryLead[],
+  selectedFields: ExtractableField[],
+  options: SelectedExcelExportOptions = {}
+): void {
+  if (directoryLeads.length === 0) return;
+  const workbook = buildSelectedDirectoryWorkbook(directoryLeads, selectedFields, options);
+  const rawName = options.fileName?.trim() || 'directory_leads.xlsx';
+  const safeFileName = rawName.endsWith('.xlsx') ? rawName : `${rawName}.xlsx`;
+  XLSX.writeFile(workbook, safeFileName);
+}
+
+function escapeCsvValue(value: string): string {
+  if (/[",\r\n]/.test(value)) {
+    return `"${value.replace(/"/g, '""')}"`;
+  }
+  return value;
+}
+
+/**
+ * Generates RFC-4180 CSV with UTF-8 BOM for Google Sheets and Excel compatibility.
+ */
+export function buildDirectoryLeadsCsv(
+  directoryLeads: DirectoryLead[],
+  selectedFields: ExtractableField[]
+): string {
+  const descriptors = resolveSelectedDescriptors(selectedFields);
+  const headerLine = descriptors.map((d) => escapeCsvValue(d.label)).join(',');
+  const bodyLines = directoryLeads.map((lead) =>
+    descriptors.map((d) => escapeCsvValue(String(lead[d.key] ?? ''))).join(',')
+  );
+  return `\uFEFF${[headerLine, ...bodyLines].join('\r\n')}`;
+}
+
+export function exportDirectoryLeadsToCsv(
+  directoryLeads: DirectoryLead[],
+  selectedFields: ExtractableField[],
+  fileName: string = 'directory_leads.csv'
+): void {
+  if (directoryLeads.length === 0 || typeof document === 'undefined') return;
+  const csvContent = buildDirectoryLeadsCsv(directoryLeads, selectedFields);
+  const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  const safeFileName = fileName.endsWith('.csv') ? fileName : `${fileName}.csv`;
+  link.href = url;
+  link.setAttribute('download', safeFileName);
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(url);
+}
+
+/**
+ * Generates clean TSV with headers for instant pasting into Google Sheets.
+ */
+export function buildDirectoryLeadsTsv(
+  directoryLeads: DirectoryLead[],
+  selectedFields: ExtractableField[]
+): string {
+  const descriptors = resolveSelectedDescriptors(selectedFields);
+  const sanitizeTsvCell = (val: string) => val.replace(/[\t\r\n]+/g, ' ').trim();
+  const headerLine = descriptors.map((d) => sanitizeTsvCell(d.label)).join('\t');
+  const dataLines = directoryLeads.map((lead) =>
+    descriptors.map((d) => sanitizeTsvCell(String(lead[d.key] ?? ''))).join('\t')
+  );
+  return [headerLine, ...dataLines].join('\n');
+}
+
+export async function copyLeadsForGoogleSheets(
+  directoryLeads: DirectoryLead[],
+  selectedFields: ExtractableField[]
+): Promise<{ copiedCount: number; tsv: string; openedWindow: boolean }> {
+  const tsv = buildDirectoryLeadsTsv(directoryLeads, selectedFields);
+
+  let copied = false;
+  if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(tsv);
+      copied = true;
+    } catch {
+      copied = false;
+    }
+  }
+
+  if (!copied && typeof document !== 'undefined') {
+    const textarea = document.createElement('textarea');
+    textarea.value = tsv;
+    textarea.style.position = 'fixed';
+    textarea.style.opacity = '0';
+    document.body.appendChild(textarea);
+    textarea.select();
+    try {
+      document.execCommand('copy');
+    } finally {
+      document.body.removeChild(textarea);
+    }
+  }
+
+  let openedWindow = false;
+  if (typeof window !== 'undefined') {
+    const win = window.open('https://sheets.new', '_blank', 'noopener,noreferrer');
+    openedWindow = win !== null;
+  }
+
+  return {
+    copiedCount: directoryLeads.length,
+    tsv,
+    openedWindow,
+  };
+}
+
+/**
  * Builds an Excel workbook combining existing generated US profiles and/or imported directory leads.
  */
 export function buildCombinedWorkbook(
@@ -211,6 +426,7 @@ export function buildCombinedWorkbook(
     profilesSheetName = 'Profiles',
     directorySheetName = 'Directory Leads',
     appendDirectoryToProfilesSheet = false,
+    selectedFields,
   } = options;
 
   const workbook = XLSX.utils.book_new();
@@ -227,10 +443,22 @@ export function buildCombinedWorkbook(
   }
 
   if (directoryLeads.length > 0) {
-    const directoryRows = mapDirectoryLeadsToSheetRows(directoryLeads);
-    const directorySheet = XLSX.utils.json_to_sheet(directoryRows);
-    directorySheet['!cols'] = autoFitColumns(directoryRows);
-    XLSX.utils.book_append_sheet(workbook, directorySheet, directorySheetName);
+    if (selectedFields && selectedFields.length > 0) {
+      const descriptors = resolveSelectedDescriptors(selectedFields);
+      const headers = [...descriptors.map((d) => d.label), 'Locale', 'Status'];
+      const rows = directoryLeads.map((lead) => [
+        ...descriptors.map((d) => String(lead[d.key] ?? '')),
+        lead.locale,
+        lead.isDuplicate ? 'Duplicate' : lead.isValid !== false ? '✓ Valid' : 'Needs Review',
+      ]);
+      const dirSheet = buildTextCellSheet(headers, rows, true);
+      XLSX.utils.book_append_sheet(workbook, dirSheet, directorySheetName);
+    } else {
+      const directoryRows = mapDirectoryLeadsToSheetRows(directoryLeads);
+      const directorySheet = XLSX.utils.json_to_sheet(directoryRows);
+      directorySheet['!cols'] = autoFitColumns(directoryRows);
+      XLSX.utils.book_append_sheet(workbook, directorySheet, directorySheetName);
+    }
   }
 
   return workbook;

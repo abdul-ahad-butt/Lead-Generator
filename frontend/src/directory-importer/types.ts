@@ -2,6 +2,21 @@ export type LeadLocale = 'auto' | 'US' | 'UK' | 'ES';
 
 export type ResolvedLocale = 'US' | 'UK' | 'ES';
 
+export type ExtractableField =
+  | 'fullName'
+  | 'companyOrFirm'
+  | 'phone'
+  | 'email'
+  | 'address'
+  | 'sourceUrl';
+
+export interface ExtractionConfig {
+  maxLeads: number | null; // null = All found
+  selectedFields: ExtractableField[];
+  requiredFields: ExtractableField[];
+  skipIncompleteRows: boolean;
+}
+
 export interface DirectoryLead {
   id: string;
   fullName: string;
@@ -15,6 +30,7 @@ export interface DirectoryLead {
   duplicateReason?: string;
   isValid?: boolean;
   validationNotes?: string[];
+  missingRequiredFields?: ExtractableField[];
   extractionSource?: 'json-ld' | 'semantic-html';
   persistedInD1?: boolean;
   createdAt?: string;
@@ -25,6 +41,8 @@ export interface ImportResponse {
   duplicatesSkipped: number;
   warnings: string[];
   robotsAllowed: boolean;
+  totalFoundBeforeLimit?: number;
+  filteredIncompleteCount?: number;
 }
 
 export type ComplianceStage =

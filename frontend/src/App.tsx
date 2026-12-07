@@ -4,6 +4,8 @@ import { usePhoneStateSync } from './usePhoneStateSync';
 import { generateProfiles, type ProfileRecord } from './profileGenerator';
 import { ResultsSection, type ColumnVisibility } from './ResultsSection';
 import { MapPin, Phone, Settings2, CheckCircle2, Zap, LayoutList, RefreshCcw, ChevronDown, ShieldCheck } from 'lucide-react';
+import { AmbientBackdrop3D } from './components/ui/AmbientBackdrop3D';
+import { TiltCard3D } from './components/ui/TiltCard3D';
 import { DirectoryImporterTab } from './directory-importer/DirectoryImporterTab';
 import { mergeDirectoryLeadsIntoProfiles } from './directory-importer/excelBridge';
 import type { DirectoryLead } from './directory-importer/types';
@@ -91,8 +93,9 @@ export default function App() {
   };
 
   return (
-    <div className="min-h-[100dvh] bg-[#0B0F14] text-slate-100 font-sans p-4 md:p-8 selection:bg-[#00ff9d]/30">
-      <div className="max-w-6xl mx-auto space-y-8">
+    <div className="min-h-dvh relative bg-[#0B0F14] text-slate-100 font-sans p-4 sm:p-6 md:p-8 selection:bg-[#00ff9d]/30 overflow-x-clip">
+      <AmbientBackdrop3D />
+      <div className="max-w-7xl mx-auto space-y-8 relative z-10">
         
         {/* Header */}
         <motion.header 
@@ -101,8 +104,8 @@ export default function App() {
           className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-[#2A3138] pb-6"
         >
           <div>
-            <h1 className="text-3xl md:text-4xl font-extrabold text-white tracking-tight flex items-center gap-3">
-              <span className="p-2.5 bg-[#00ff9d]/10 text-[#00ff9d] border border-[#00ff9d]/20 rounded-xl shadow-[0_0_15px_rgba(0,255,157,0.15)]">
+            <h1 className="text-2xl sm:text-3xl md:text-4xl font-extrabold text-white tracking-tight flex items-center gap-3">
+              <span className="p-2.5 bg-[#00ff9d]/10 text-[#00ff9d] border border-[#00ff9d]/20 rounded-xl shadow-[0_0_15px_rgba(0,255,157,0.15)] shrink-0">
                 <Zap size={24} className="fill-[#00ff9d]" />
               </span>
               USA Contact Profile Generator
@@ -115,46 +118,64 @@ export default function App() {
           <div
             role="tablist"
             aria-label="Workspace Modules"
-            className="inline-flex bg-[#141A21] p-1 rounded-xl border border-[#2A3138] w-full md:w-auto"
+            className="inline-flex bg-[#141A21]/90 glass-panel p-1 rounded-xl border border-[#2A3138] w-full md:w-auto shrink-0"
           >
             <button
               type="button"
               role="tab"
               aria-selected={activeTab === 'generator'}
               onClick={() => setActiveTab('generator')}
-              className={`flex-1 md:flex-initial min-h-[44px] px-4 py-2 rounded-lg text-xs font-bold flex items-center justify-center gap-2 transition-all ${
-                activeTab === 'generator'
-                  ? 'bg-[#00ff9d] text-[#0B0F14] shadow-[0_0_12px_rgba(0,255,157,0.25)]'
-                  : 'text-slate-400 hover:text-white'
+              className={`relative flex-1 md:flex-initial min-h-[44px] px-4 py-2 rounded-lg text-xs font-bold flex items-center justify-center gap-2 transition-colors whitespace-nowrap ${
+                activeTab === 'generator' ? 'text-[#0B0F14]' : 'text-slate-400 hover:text-white'
               }`}
             >
-              <Zap size={15} />
-              USA Generator
+              {activeTab === 'generator' && (
+                <motion.span
+                  layoutId="workspace-tab-pill"
+                  transition={{ type: 'spring', stiffness: 420, damping: 32 }}
+                  className="absolute inset-0 rounded-lg bg-[#00ff9d] shadow-[0_0_12px_rgba(0,255,157,0.25)]"
+                />
+              )}
+              <span className="relative z-10 inline-flex items-center gap-2">
+                <Zap size={15} />
+                USA Generator
+              </span>
             </button>
             <button
               type="button"
               role="tab"
               aria-selected={activeTab === 'importer'}
               onClick={() => setActiveTab('importer')}
-              className={`flex-1 md:flex-initial min-h-[44px] px-4 py-2 rounded-lg text-xs font-bold flex items-center justify-center gap-2 transition-all ${
-                activeTab === 'importer'
-                  ? 'bg-[#00ff9d] text-[#0B0F14] shadow-[0_0_12px_rgba(0,255,157,0.25)]'
-                  : 'text-slate-400 hover:text-white'
+              className={`relative flex-1 md:flex-initial min-h-[44px] px-4 py-2 rounded-lg text-xs font-bold flex items-center justify-center gap-2 transition-colors whitespace-nowrap ${
+                activeTab === 'importer' ? 'text-[#0B0F14]' : 'text-slate-400 hover:text-white'
               }`}
             >
-              <ShieldCheck size={15} />
-              Directory Importer
+              {activeTab === 'importer' && (
+                <motion.span
+                  layoutId="workspace-tab-pill"
+                  transition={{ type: 'spring', stiffness: 420, damping: 32 }}
+                  className="absolute inset-0 rounded-lg bg-[#00ff9d] shadow-[0_0_12px_rgba(0,255,157,0.25)]"
+                />
+              )}
+              <span className="relative z-10 inline-flex items-center gap-2">
+                <ShieldCheck size={15} />
+                Directory Importer
+              </span>
             </button>
           </div>
         </motion.header>
 
         {/* Top Panel: Data Configuration */}
-        <div className={activeTab === 'generator' ? '' : 'hidden'}>
-        <motion.div 
+        <div
+          className={activeTab === 'generator' ? '' : 'hidden'}
+          style={{ perspective: '1100px' }}
+        >
+        <TiltCard3D className="bg-[#141A21]/95 border border-[#2A3138] rounded-2xl p-6 md:p-8 space-y-8 shadow-2xl overflow-hidden">
+        <motion.div
           initial={{ opacity: 0, y: 20 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ delay: 0.1, duration: 0.4 }}
-          className="bg-[#141A21] border border-[#2A3138] rounded-2xl p-6 md:p-8 space-y-8 shadow-2xl relative overflow-hidden"
+          className="space-y-8 relative"
         >
           {/* Subtle background glow */}
           <div className="absolute top-0 right-0 -mt-20 -mr-20 w-64 h-64 bg-[#00ff9d]/5 rounded-full blur-3xl pointer-events-none" />
@@ -415,15 +436,27 @@ export default function App() {
             </motion.button>
           </div>
         </motion.div>
+        </TiltCard3D>
         </div>
 
-        {activeTab === 'importer' && (
-          <DirectoryImporterTab
-            activeProfiles={records}
-            outputFileName={outputFileName}
-            onMergeLeads={handleMergeDirectoryLeads}
-          />
-        )}
+        <AnimatePresence mode="wait">
+          {activeTab === 'importer' && (
+            <motion.div
+              key="directory-importer-panel"
+              initial={{ opacity: 0, y: 12, rotateX: -3 }}
+              animate={{ opacity: 1, y: 0, rotateX: 0 }}
+              exit={{ opacity: 0, y: -10, rotateX: 3 }}
+              transition={{ type: 'spring', stiffness: 260, damping: 26 }}
+              style={{ perspective: '1100px' }}
+            >
+              <DirectoryImporterTab
+                activeProfiles={records}
+                outputFileName={outputFileName}
+                onMergeLeads={handleMergeDirectoryLeads}
+              />
+            </motion.div>
+          )}
+        </AnimatePresence>
 
         {/* Results Section */}
         <AnimatePresence>

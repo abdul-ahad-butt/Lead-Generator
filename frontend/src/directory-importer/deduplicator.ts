@@ -1,4 +1,4 @@
-import type { DirectoryLead, ResolvedLocale } from './types.ts';
+import type { DirectoryLead, ExtractableField, ResolvedLocale } from './types.ts';
 import type { ProfileRecord } from '../profileGenerator.ts';
 
 export interface DeduplicationResult {
@@ -203,4 +203,61 @@ export function deduplicateLeads(
     duplicates,
     duplicatesSkipped: duplicates.length,
   };
+}
+
+export function evaluatePreviewLeads(
+  leads: DirectoryLead[],
+  activeProfiles: ProfileRecord[],
+  mergedSessionPhoneKeys: Set<string>,
+  requiredFields: ExtractableField[]
+): DirectoryLead[] {
+  const activePhoneKeys = new Set<string>();
+  for (const profile of activeProfiles) {
+    for (const key of getProfilePhoneKeys(profile)) {
+      if (!mergedSessionPhoneKeys.has(key)) {
+        activePhoneKeys.add(key);
+      }
+    }
+  }
+
+  const seenTableEmails = new Set<string>();
+  const seenTablePhones = new Set<string>();
+  const seenTableNameFirms = new Set<string>();
+
+  return leads.map((lead) => {
+    const email = normalizeEmail(lead.email);
+    const phoneKey = normalizePhoneDigits(lead.phone, lead.locale);
+    const nameFirmKey = buildNameFirmKey(lead.fullName, lead.companyOrFirm);
+
+    let duplicateReason: string | undefined;
+    if (phoneKey && activePhoneKeys.has(phoneKey)) {
+      duplicateReason = 'Matches active generated lead phone';
+    } else if (email && seenTableEmails.has(email)) {
+      duplicateReason = `Duplicate email (${email})`;
+    } else if (phoneKey && seenTablePhones.has(phoneKey)) {
+      duplicateReason = `Duplicate phone (${lead.phone})`;
+    } else if (nameFirmKey && seenTableNameFirms.has(nameFirmKey)) {
+      duplicateReason = 'Duplicate name + firm';
+    }
+
+    if (email) seenTableEmails.add(email);
+    if (phoneKey) seenTablePhones.add(phoneKey);
+    if (nameFirmKey) seenTableNameFirms.add(nameFirmKey);
+
+    const missingRequiredFields = requiredFields.filter(
+      (field) => !String(lead[field] ?? '').trim()
+    );
+    const hasIdentity = Boolean(lead.fullName.trim() || lead.companyOrFirm.trim());
+    const hasContact = Boolean(lead.phone.trim() || lead.email.trim());
+    const isValid =
+      hasIdentity && hasContact && !duplicateReason && missingRequiredFields.length === 0;
+
+    return {
+      ...lead,
+      isDuplicate: Boolean(duplicateReason),
+      duplicateReason,
+      missingRequiredFields,
+      isValid,
+    };
+  });
 }

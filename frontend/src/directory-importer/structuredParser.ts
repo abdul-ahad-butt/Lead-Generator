@@ -1,4 +1,11 @@
-import type { DirectoryLead, ImportResponse, LeadLocale, ResolvedLocale } from './types.ts';
+import type {
+  DirectoryLead,
+  ExtractableField,
+  ExtractionConfig,
+  ImportResponse,
+  LeadLocale,
+  ResolvedLocale,
+} from './types.ts';
 import {
   findElements,
   getRawText,
@@ -855,11 +862,19 @@ function enrichRawLead(target: RawExtractedLead, source: RawExtractedLead): void
   if (!target.address && source.address) target.address = source.address;
 }
 
+export const DEFAULT_EXTRACTION_CONFIG: ExtractionConfig = {
+  maxLeads: null,
+  selectedFields: ['fullName', 'companyOrFirm', 'phone', 'email', 'address', 'sourceUrl'],
+  requiredFields: [],
+  skipIncompleteRows: false,
+};
+
 export interface ParseDirectoryOptions {
   locale?: LeadLocale;
   sourceUrl?: string;
   activeProfiles?: ProfileRecord[];
   existingDirectoryLeads?: DirectoryLead[];
+  config?: Partial<ExtractionConfig>;
 }
 
 export function parseDirectoryHtml(
@@ -974,10 +989,65 @@ export function parseDirectoryHtml(
     options.existingDirectoryLeads ?? []
   );
 
+  const requiredFields: ExtractableField[] = options.config?.requiredFields ?? [];
+  const skipIncompleteRows = options.config?.skipIncompleteRows ?? false;
+  const maxLeads =
+    options.config?.maxLeads === undefined ? null : options.config.maxLeads;
+
+  const evaluatedLeads = deduped.leads.map((lead) => {
+    const missingRequiredFields = requiredFields.filter(
+      (field) => !String(lead[field] ?? '').trim()
+    );
+    if (missingRequiredFields.length === 0) {
+      return {
+        ...lead,
+        missingRequiredFields: [],
+      };
+    }
+
+    const existingNotes = lead.validationNotes ?? [];
+    return {
+      ...lead,
+      isValid: false,
+      missingRequiredFields,
+      validationNotes: [
+        ...existingNotes,
+        `Missing required: ${missingRequiredFields.join(', ')}`,
+      ],
+    };
+  });
+
+  let filteredLeads = evaluatedLeads;
+  let filteredIncompleteCount = 0;
+
+  if (skipIncompleteRows && requiredFields.length > 0) {
+    filteredLeads = evaluatedLeads.filter(
+      (lead) => (lead.missingRequiredFields?.length ?? 0) === 0
+    );
+    filteredIncompleteCount = evaluatedLeads.length - filteredLeads.length;
+    if (filteredIncompleteCount > 0) {
+      warnings.push(
+        `Filtered ${filteredIncompleteCount} lead${
+          filteredIncompleteCount === 1 ? '' : 's'
+        } missing required fields: ${requiredFields.join(', ')}`
+      );
+    }
+  }
+
+  const totalFoundBeforeLimit = filteredLeads.length;
+  let finalLeads = filteredLeads;
+
+  if (maxLeads !== null && Number.isFinite(maxLeads) && maxLeads > 0 && filteredLeads.length > maxLeads) {
+    finalLeads = filteredLeads.slice(0, maxLeads);
+    warnings.push(`Showing ${maxLeads} of ${totalFoundBeforeLimit} extracted leads`);
+  }
+
   return {
-    leads: deduped.leads,
+    leads: finalLeads,
     duplicatesSkipped: deduped.duplicatesSkipped,
     warnings,
     robotsAllowed,
+    totalFoundBeforeLimit,
+    filteredIncompleteCount,
   };
 }

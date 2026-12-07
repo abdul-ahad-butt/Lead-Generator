@@ -26,6 +26,9 @@ import {
 import { deduplicateLeads } from '../src/directory-importer/deduplicator.ts';
 import {
   buildCombinedWorkbook,
+  buildDirectoryLeadsCsv,
+  buildDirectoryLeadsTsv,
+  buildSelectedDirectoryWorkbook,
   mergeDirectoryLeadsIntoProfiles,
 } from '../src/directory-importer/excelBridge.ts';
 import type { ProfileRecord } from '../src/profileGenerator.ts';
@@ -578,5 +581,124 @@ describe('Compliant Directory Lead Importer', () => {
     });
     assert.equal(delRes.ok, true);
     assert.equal(delRes.deleted, true);
+  });
+
+  it('enforces maxLeads and requiredFields/skipIncompleteRows filtering cleanly', () => {
+    const htmlWithIncomplete = `
+      <!doctype html>
+      <html><body><main>
+        <article>
+          <h2>Complete Lead A</h2>
+          <p class="firm-name">Alpha Law LLP</p>
+          <a href="tel:+13035550111">(303) 555-0111</a>
+          <a href="mailto:a@alphalaw.com">a@alphalaw.com</a>
+        </article>
+        <article>
+          <h2>No Email Lead B</h2>
+          <p class="firm-name">Beta Legal LLC</p>
+          <a href="tel:+13035550112">(303) 555-0112</a>
+        </article>
+        <article>
+          <h2>Complete Lead C</h2>
+          <p class="firm-name">Gamma Counsel PC</p>
+          <a href="tel:+13035550113">(303) 555-0113</a>
+          <a href="mailto:c@gammacounsel.com">c@gammacounsel.com</a>
+        </article>
+      </main></body></html>
+    `;
+
+    // Flagging without skipping
+    const flaggedRes = parseDirectoryHtml(htmlWithIncomplete, {
+      locale: 'US',
+      config: {
+        requiredFields: ['email', 'phone'],
+        skipIncompleteRows: false,
+      },
+    });
+    assert.equal(flaggedRes.leads.length, 3);
+    assert.equal(flaggedRes.filteredIncompleteCount, 0);
+    const incompleteLead = flaggedRes.leads.find((l) => l.fullName === 'No Email Lead B');
+    assert.ok(incompleteLead);
+    assert.equal(incompleteLead.isValid, false);
+    assert.deepEqual(incompleteLead.missingRequiredFields, ['email']);
+
+    // Filtering incomplete rows when skipIncompleteRows = true
+    const skippedRes = parseDirectoryHtml(htmlWithIncomplete, {
+      locale: 'US',
+      config: {
+        requiredFields: ['email', 'phone'],
+        skipIncompleteRows: true,
+      },
+    });
+    assert.equal(skippedRes.leads.length, 2);
+    assert.equal(skippedRes.filteredIncompleteCount, 1);
+    assert.ok(
+      skippedRes.warnings.some((w) =>
+        w.includes('Filtered 1 lead missing required fields: email, phone')
+      )
+    );
+
+    // Enforcing maxLeads after deduplication on fixture (4 unique -> limit 2)
+    const limitedRes = parseDirectoryHtml(SAMPLE_HTML, {
+      locale: 'auto',
+      sourceUrl: 'https://directory.example.org/fixture',
+      config: { maxLeads: 2 },
+    });
+    assert.equal(limitedRes.leads.length, 2);
+    assert.equal(limitedRes.totalFoundBeforeLimit, 4);
+    assert.ok(
+      limitedRes.warnings.some((w) => w.includes('Showing 2 of 4 extracted leads'))
+    );
+  });
+
+  it('exports dynamic selected-column .xlsx with string phone cells, UTF-8 CSV, and Google Sheets TSV', () => {
+    const parsed = parseDirectoryHtml(SAMPLE_HTML, {
+      locale: 'auto',
+      sourceUrl: 'https://directory.example.org/fixture',
+    });
+
+    const selectedFields: ('fullName' | 'phone' | 'email')[] = [
+      'fullName',
+      'phone',
+      'email',
+    ];
+
+    // 1. Selected-column .xlsx with Google Sheets-safe text cells (t === 's')
+    const wb = buildSelectedDirectoryWorkbook(parsed.leads, selectedFields);
+    const xlsxBuffer = XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' }) as Buffer;
+    const reopened = XLSX.read(xlsxBuffer, { type: 'buffer', cellNF: true });
+    const ws = reopened.Sheets['Directory Leads'];
+    assert.ok(ws);
+
+    const rows = XLSX.utils.sheet_to_json<Record<string, string>>(ws);
+    assert.equal(rows.length, 4);
+    assert.deepEqual(Object.keys(rows[0]), [
+      'Full Name',
+      'Phone Number',
+      'Email Address',
+    ]);
+
+    // Verify phone cells B2..B5 are strictly stored as string cells (t === 's')
+    for (let r = 2; r <= 5; r++) {
+      const cell = ws[`B${r}`] as XLSX.CellObject | undefined;
+      assert.ok(cell, `Expected cell B${r} to exist`);
+      assert.equal(cell.t, 's', `Expected phone cell B${r} to have string type 's'`);
+      assert.match(String(cell.v), /^\+(1|44|34)\s/);
+    }
+
+    // 2. UTF-8 BOM RFC-4180 CSV export with Spanish address accents & commas
+    const csv = buildDirectoryLeadsCsv(parsed.leads, ['fullName', 'phone', 'address']);
+    assert.equal(csv.startsWith('\uFEFF'), true);
+    assert.ok(csv.includes('Full Name,Phone Number,Physical Address'));
+    assert.ok(csv.includes('"+1 (303) 555-0142"') || csv.includes('+1 (303) 555-0142'));
+    assert.ok(csv.includes('"Calle de Alcalá 45, 28014 Madrid, Spain"'));
+
+    // 3. Google Sheets TSV export with selected headers
+    const tsv = buildDirectoryLeadsTsv(parsed.leads, selectedFields);
+    const tsvLines = tsv.split('\n');
+    assert.equal(tsvLines.length, 5);
+    assert.equal(tsvLines[0], 'Full Name\tPhone Number\tEmail Address');
+    assert.ok(tsvLines.some((line) => line.includes('+44 20 7946 0958')));
+    assert.ok(tsvLines.some((line) => line.includes('+34 912 345 678')));
   });
 });
