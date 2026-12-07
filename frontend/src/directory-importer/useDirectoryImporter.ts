@@ -38,6 +38,39 @@ import type { LeadEditDraft } from './LeadPreviewList.tsx';
 
 export type ImportMode = 'places' | 'url' | 'snapshot';
 
+const PLACES_API_KEY_STORAGE_KEY = 'leadgen_google_places_api_key';
+
+function readStoredPlacesApiKey(): string {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return '';
+    return window.localStorage.getItem(PLACES_API_KEY_STORAGE_KEY) ?? '';
+  } catch {
+    return '';
+  }
+}
+
+function writeStoredPlacesApiKey(apiKey: string): void {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    if (apiKey.trim()) {
+      window.localStorage.setItem(PLACES_API_KEY_STORAGE_KEY, apiKey.trim());
+    } else {
+      window.localStorage.removeItem(PLACES_API_KEY_STORAGE_KEY);
+    }
+  } catch {
+    // Ignore storage quota or private-mode restrictions
+  }
+}
+
+function removeStoredPlacesApiKey(): void {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    window.localStorage.removeItem(PLACES_API_KEY_STORAGE_KEY);
+  } catch {
+    // Ignore storage restrictions
+  }
+}
+
 export interface StatusBannerState {
   tone: 'info' | 'success' | 'warning' | 'error';
   title: string;
@@ -66,6 +99,10 @@ export function useDirectoryImporter(
   onMergeLeads: (leads: DirectoryLead[]) => number
 ) {
   const [mode, setMode] = useState<ImportMode>('places');
+  const [placesApiKey, setPlacesApiKey] = useState<string>(() => readStoredPlacesApiKey());
+  const [savePlacesKeyInBrowser, setSavePlacesKeyInBrowser] = useState<boolean>(
+    () => readStoredPlacesApiKey().length > 0
+  );
   const [placesQuery, setPlacesQuery] = useState<string>('Employment Lawyer');
   const [placesLocation, setPlacesLocation] = useState<string>('Yorkville, IL');
   const [urlInput, setUrlInput] = useState<string>('');
@@ -281,17 +318,23 @@ export function useDirectoryImporter(
       detail: `Searching "${placesQuery.trim()}" in "${placesLocation.trim() || 'any location'}"...`,
     });
 
-    const res = await searchPlacesLeads({
-      query: placesQuery,
-      location: placesLocation,
-      maxLeads: extractionConfig.maxLeads ?? 20,
-    });
+    const res = await searchPlacesLeads(
+      {
+        query: placesQuery,
+        location: placesLocation,
+        maxLeads: extractionConfig.maxLeads ?? 20,
+      },
+      { apiKey: placesApiKey.trim() || undefined }
+    );
     setIsProcessing(false);
 
     if (!res.ok) {
       setStatusBanner({
         tone: 'error',
-        title: res.status === 503 ? 'Missing GOOGLE_PLACES_API_KEY' : 'Live Places Search Failed',
+        title:
+          res.status === 400 || res.status === 503
+            ? 'Google Places API Key Required'
+            : 'Live Places Search Failed',
         detail: res.error ?? 'Could not complete Google Places search.',
       });
       return;
@@ -596,9 +639,35 @@ export function useDirectoryImporter(
     setEditDraft(null);
   };
 
+  const updatePlacesApiKey = (nextKey: string) => {
+    setPlacesApiKey(nextKey);
+    if (savePlacesKeyInBrowser) {
+      writeStoredPlacesApiKey(nextKey);
+    }
+  };
+
+  const toggleSavePlacesKeyInBrowser = (save: boolean) => {
+    setSavePlacesKeyInBrowser(save);
+    if (save) {
+      writeStoredPlacesApiKey(placesApiKey);
+    } else {
+      removeStoredPlacesApiKey();
+    }
+  };
+
+  const clearPlacesApiKey = () => {
+    setPlacesApiKey('');
+    removeStoredPlacesApiKey();
+  };
+
   return {
     mode,
     setMode,
+    placesApiKey,
+    setPlacesApiKey: updatePlacesApiKey,
+    savePlacesKeyInBrowser,
+    setSavePlacesKeyInBrowser: toggleSavePlacesKeyInBrowser,
+    clearPlacesApiKey,
     placesQuery,
     setPlacesQuery,
     placesLocation,

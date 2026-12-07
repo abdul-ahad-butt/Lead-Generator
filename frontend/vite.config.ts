@@ -79,12 +79,17 @@ function directoryImporterDevProxy(): Plugin {
           const method = req.method ?? 'GET'
           const bodyBuffer =
             method === 'GET' || method === 'HEAD' ? undefined : Buffer.concat(chunks)
+          const upstreamHeaders: Record<string, string> = {
+            'Content-Type': 'application/json',
+            Accept: 'application/json',
+          }
+          const placesKeyHeader = req.headers['x-google-places-key']
+          if (typeof placesKeyHeader === 'string' && placesKeyHeader.trim()) {
+            upstreamHeaders['X-Google-Places-Key'] = placesKeyHeader.trim()
+          }
           const upstream = await fetch(target, {
             method,
-            headers: {
-              'Content-Type': 'application/json',
-              Accept: 'application/json',
-            },
+            headers: upstreamHeaders,
             body: bodyBuffer,
           })
           res.statusCode = upstream.status

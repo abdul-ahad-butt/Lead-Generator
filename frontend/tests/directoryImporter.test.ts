@@ -15,11 +15,13 @@ import {
   parseRetryAfterMs,
   parseRobotsTxt,
   saveDirectoryLeadsToDb,
+  searchGooglePlacesViaProxy,
   searchPlacesLeads,
   validateTargetUrl,
 } from '../src/directory-importer/complianceFetcher.ts';
 import { getDirectoryApiBaseUrl } from '../src/directory-importer/apiConfig.ts';
 import {
+  DEFAULT_EXTRACTION_CONFIG,
   detectDirectoryListingSummary,
   formatPhoneForLocale,
   isRfcValidEmail,
@@ -34,6 +36,7 @@ import {
 } from '../../backend/src/directory-importer/googlePlaces.ts';
 import { deduplicateLeads } from '../src/directory-importer/deduplicator.ts';
 import {
+  MISSING_FIELD_PLACEHOLDER,
   buildCombinedWorkbook,
   buildDirectoryLeadsCsv,
   buildDirectoryLeadsTsv,
@@ -948,5 +951,87 @@ describe('Compliant Directory Lead Importer', () => {
     assert.equal(failedProxy.robotsAllowed, false);
     assert.equal(failedProxy.robotsStatus, 'unknown');
     assert.match(failedProxy.error ?? '', /CORS\/Network error/i);
+  });
+
+  it('uses ----- placeholders in Excel/CSV/TSV, defaults skipIncompleteRows to false, and forwards X-Google-Places-Key', async () => {
+    assert.equal(MISSING_FIELD_PLACEHOLDER, '-----');
+    assert.equal(DEFAULT_EXTRACTION_CONFIG.skipIncompleteRows, false);
+
+    const partialLead: DirectoryLead = {
+      id: 'partial-1',
+      companyOrFirm: 'Acme Legal Group',
+      contactRole: '',
+      fullName: '',
+      phone: '(630) 555-0199',
+      practiceAreas: 'Employment Law',
+      email: '',
+      address: '',
+      website: '',
+      hoursOrNotes: '',
+      locale: 'US',
+      sourceUrl: 'https://lawyers.findlaw.com/profile/acme',
+      sourceType: 'url',
+    };
+
+    const wb = buildSelectedDirectoryWorkbook([partialLead], [
+      'companyOrFirm',
+      'fullName',
+      'phone',
+      'email',
+      'address',
+      'sourceUrl',
+    ]);
+    const sheet = wb.Sheets['Directory Leads'];
+    assert.equal(sheet['A2']?.v, 'Acme Legal Group');
+    assert.equal(sheet['B2']?.v, '-----');
+    assert.equal(sheet['B2']?.t, 's');
+    assert.equal(sheet['B2']?.z, '@');
+    assert.equal(sheet['C2']?.v, '(630) 555-0199');
+    assert.equal(sheet['D2']?.v, '-----');
+    assert.equal(sheet['E2']?.v, '-----');
+
+    const csv = buildDirectoryLeadsCsv([partialLead], ['companyOrFirm', 'fullName', 'phone', 'email']);
+    assert.match(csv, /Acme Legal Group,-----,\(630\) 555-0199,-----/);
+
+    const tsv = buildDirectoryLeadsTsv([partialLead], ['companyOrFirm', 'fullName', 'phone', 'email']);
+    assert.match(tsv, /Acme Legal Group\t-----\t\(630\) 555-0199\t-----/);
+
+    let sentKey: string | null = null;
+    const keyForwardRes = await searchGooglePlacesViaProxy(
+      { query: 'Employment Lawyer', location: 'Yorkville, IL', maxLeads: 5 },
+      {
+        baseUrl: 'https://lead-generator.abdulahadbutt420.workers.dev',
+        apiKey: 'AIzaTestDynamicKey123',
+        fetchImpl: async (_input, init) => {
+          const headers = new Headers(init?.headers);
+          sentKey = headers.get('X-Google-Places-Key');
+          return new Response(JSON.stringify({ ok: true, leads: [], totalFound: 0 }), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          });
+        },
+      }
+    );
+    assert.equal(keyForwardRes.ok, true);
+    assert.equal(sentKey, 'AIzaTestDynamicKey123');
+
+    const file1Html = `<article class="vcard"><h2 class="firm">First Firm LLP</h2><a href="tel:3125550101">(312) 555-0101</a></article>`;
+    const file2Html = `<article class="vcard"><h2 class="firm">Second Firm PC</h2><span class="attorney-name">Elena Vance</span><a href="mailto:elena@secondfirm.example">Email</a></article>`;
+    const parsedMulti = [
+      ...parseDirectoryHtml(file1Html, {
+        sourceUrl: 'page1.html',
+        locale: 'US',
+        config: DEFAULT_EXTRACTION_CONFIG,
+      }).leads,
+      ...parseDirectoryHtml(file2Html, {
+        sourceUrl: 'page2.html',
+        locale: 'US',
+        config: DEFAULT_EXTRACTION_CONFIG,
+      }).leads,
+    ];
+    assert.equal(parsedMulti.length, 2);
+    assert.equal(parsedMulti[0].companyOrFirm, 'First Firm LLP');
+    assert.equal(parsedMulti[0].email, '');
+    assert.equal(parsedMulti[1].fullName, 'Elena Vance');
   });
 });

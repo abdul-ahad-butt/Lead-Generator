@@ -9,6 +9,10 @@ interface ExtractionConfigPanelProps {
   onToggleEnrich: (next: boolean) => void;
 }
 
+const FIELD_UI_LABELS: Partial<Record<ExtractableField, string>> = {
+  practiceAreas: 'Practice Areas',
+};
+
 const COUNT_PRESETS: { label: string; value: number | null }[] = [
   { label: '10', value: 10 },
   { label: '25', value: 25 },
@@ -197,7 +201,9 @@ export const ExtractionConfigPanel = ({
                   >
                     <Check size={13} strokeWidth={3} />
                   </span>
-                  <span className="text-xs sm:text-sm font-semibold truncate">{field.label}</span>
+                  <span className="text-xs sm:text-sm font-semibold truncate">
+                    {FIELD_UI_LABELS[field.key] ?? field.label}
+                  </span>
                 </button>
                 <button
                   type="button"

@@ -1,9 +1,12 @@
-import { useRef, type ChangeEvent } from 'react';
+import { useRef, useState, type ChangeEvent } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   ChevronDown,
+  Eye,
+  EyeOff,
   FileCode2,
   Globe,
+  KeyRound,
   Loader2,
   MapPin,
   RefreshCw,
@@ -11,6 +14,7 @@ import {
   ShieldCheck,
   Sparkles,
   Upload,
+  X,
 } from 'lucide-react';
 import type { LeadLocale } from './types.ts';
 import type { ImportMode } from './useDirectoryImporter.ts';
@@ -18,6 +22,8 @@ import { IMPORTER_USER_AGENT } from './complianceFetcher.ts';
 
 interface ImporterSourceControlsProps {
   mode: ImportMode;
+  placesApiKey: string;
+  savePlacesKeyInBrowser: boolean;
   placesQuery: string;
   placesLocation: string;
   urlInput: string;
@@ -29,6 +35,9 @@ interface ImporterSourceControlsProps {
   isDbBusy: boolean;
   hasSelectedFields: boolean;
   onModeChange: (mode: ImportMode) => void;
+  onPlacesApiKeyChange: (key: string) => void;
+  onToggleSavePlacesKey: (save: boolean) => void;
+  onClearPlacesKey: () => void;
   onPlacesQueryChange: (q: string) => void;
   onPlacesLocationChange: (loc: string) => void;
   onUrlChange: (url: string) => void;
@@ -51,13 +60,14 @@ const LOCALE_OPTIONS: { value: LeadLocale; label: string }[] = [
 ];
 
 export const ImporterSourceControls = ({
-  mode, placesQuery, placesLocation, urlInput, htmlInput, snapshotSource, uploadedFilesCount,
+  mode, placesApiKey, savePlacesKeyInBrowser, placesQuery, placesLocation, urlInput, htmlInput, snapshotSource, uploadedFilesCount,
   locale, isProcessing, isDbBusy, hasSelectedFields,
-  onModeChange, onPlacesQueryChange, onPlacesLocationChange, onUrlChange, onHtmlChange,
+  onModeChange, onPlacesApiKeyChange, onToggleSavePlacesKey, onClearPlacesKey, onPlacesQueryChange, onPlacesLocationChange, onUrlChange, onHtmlChange,
   onSnapshotSourceChange, onLocaleChange, onUploadHtml, onSearchPlaces, onFetchUrl,
   onParseSnapshot, onLoadSaved, configPanel,
 }: ImporterSourceControlsProps) => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [showPlacesKey, setShowPlacesKey] = useState(false);
 
   const primaryAction =
     mode === 'places'
@@ -124,41 +134,96 @@ export const ImporterSourceControls = ({
             className="space-y-4"
           >
             {mode === 'places' ? (
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-end">
-                <div className="space-y-2 min-w-0">
-                  <label htmlFor="places-query-input" className="text-xs font-bold text-slate-400 uppercase tracking-wider block">
-                    Category / Keyword
-                  </label>
-                  <div className="relative">
-                    <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none">
-                      <Search size={16} className="text-slate-500" />
-                    </div>
-                    <input
-                      id="places-query-input"
-                      type="text"
-                      value={placesQuery}
-                      onChange={(e) => onPlacesQueryChange(e.target.value)}
-                      placeholder="e.g. Employment Lawyer"
-                      className="w-full bg-[#0B0F14] border border-[#2A3138] rounded-xl pl-10 pr-4 py-3 min-h-[44px] text-base sm:text-sm text-white focus:outline-none focus:border-[#00ff9d] focus:ring-1 focus:ring-[#00ff9d] transition-all shadow-inner"
-                    />
+              <div className="space-y-4">
+                <div className="bg-[#0B0F14]/80 border border-[#2A3138] rounded-xl p-3.5 sm:p-4 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <label htmlFor="places-api-key-input" className="text-xs font-bold text-slate-300 uppercase tracking-wider">
+                      Google Places API Key
+                    </label>
+                    <label className="inline-flex items-center gap-2 text-xs text-slate-300 cursor-pointer select-none min-h-[32px]">
+                      <input
+                        type="checkbox"
+                        checked={savePlacesKeyInBrowser}
+                        onChange={(e) => onToggleSavePlacesKey(e.target.checked)}
+                        className="accent-[#00ff9d] w-4 h-4 rounded cursor-pointer"
+                      />
+                      <span>Save key in this browser</span>
+                    </label>
                   </div>
-                </div>
-                <div className="space-y-2 min-w-0">
-                  <label htmlFor="places-location-input" className="text-xs font-bold text-slate-400 uppercase tracking-wider block">
-                    City, State or Region
-                  </label>
-                  <div className="relative">
-                    <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none">
-                      <MapPin size={16} className="text-slate-500" />
+                  <div className="flex flex-col sm:flex-row gap-2">
+                    <div className="relative flex-1 min-w-0">
+                      <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none">
+                        <KeyRound size={16} className="text-slate-500" />
+                      </div>
+                      <input
+                        id="places-api-key-input"
+                        type={showPlacesKey ? 'text' : 'password'}
+                        value={placesApiKey}
+                        onChange={(e) => onPlacesApiKeyChange(e.target.value)}
+                        placeholder="Paste your Google Places API (New) key here"
+                        autoComplete="off"
+                        spellCheck={false}
+                        className="w-full bg-[#0B0F14] border border-[#2A3138] rounded-xl pl-10 pr-12 py-3 min-h-[44px] text-base sm:text-sm text-white font-mono focus:outline-none focus:border-[#00ff9d] focus:ring-1 focus:ring-[#00ff9d] transition-all shadow-inner"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowPlacesKey((prev) => !prev)}
+                        aria-label={showPlacesKey ? 'Hide Google Places API key' : 'Show Google Places API key'}
+                        className="absolute inset-y-0 right-0 px-3 flex items-center justify-center text-slate-400 hover:text-white transition-colors min-w-[44px]"
+                      >
+                        {showPlacesKey ? <EyeOff size={16} /> : <Eye size={16} />}
+                      </button>
                     </div>
-                    <input
-                      id="places-location-input"
-                      type="text"
-                      value={placesLocation}
-                      onChange={(e) => onPlacesLocationChange(e.target.value)}
-                      placeholder="e.g. Yorkville, IL"
-                      className="w-full bg-[#0B0F14] border border-[#2A3138] rounded-xl pl-10 pr-4 py-3 min-h-[44px] text-base sm:text-sm text-white focus:outline-none focus:border-[#00ff9d] focus:ring-1 focus:ring-[#00ff9d] transition-all shadow-inner"
-                    />
+                    <button
+                      type="button"
+                      onClick={onClearPlacesKey}
+                      disabled={!placesApiKey}
+                      className="min-h-[44px] px-4 py-2 rounded-xl text-xs font-bold border border-[#2A3138] bg-[#141A21] text-slate-300 hover:text-white hover:border-slate-500 disabled:opacity-40 disabled:cursor-not-allowed flex items-center justify-center gap-1.5 transition-all shrink-0"
+                    >
+                      <X size={14} /> Clear
+                    </button>
+                  </div>
+                  <p className="text-[11px] text-slate-400">
+                    Used only inside Live Places Search via <code className="text-slate-300 font-mono">X-Google-Places-Key</code> in memory (never saved to Worker D1 or logs).
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-end">
+                  <div className="space-y-2 min-w-0">
+                    <label htmlFor="places-query-input" className="text-xs font-bold text-slate-400 uppercase tracking-wider block">
+                      Category / Keyword
+                    </label>
+                    <div className="relative">
+                      <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none">
+                        <Search size={16} className="text-slate-500" />
+                      </div>
+                      <input
+                        id="places-query-input"
+                        type="text"
+                        value={placesQuery}
+                        onChange={(e) => onPlacesQueryChange(e.target.value)}
+                        placeholder="e.g. Employment Lawyer"
+                        className="w-full bg-[#0B0F14] border border-[#2A3138] rounded-xl pl-10 pr-4 py-3 min-h-[44px] text-base sm:text-sm text-white focus:outline-none focus:border-[#00ff9d] focus:ring-1 focus:ring-[#00ff9d] transition-all shadow-inner"
+                      />
+                    </div>
+                  </div>
+                  <div className="space-y-2 min-w-0">
+                    <label htmlFor="places-location-input" className="text-xs font-bold text-slate-400 uppercase tracking-wider block">
+                      City, State or Region
+                    </label>
+                    <div className="relative">
+                      <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none">
+                        <MapPin size={16} className="text-slate-500" />
+                      </div>
+                      <input
+                        id="places-location-input"
+                        type="text"
+                        value={placesLocation}
+                        onChange={(e) => onPlacesLocationChange(e.target.value)}
+                        placeholder="e.g. Yorkville, IL"
+                        className="w-full bg-[#0B0F14] border border-[#2A3138] rounded-xl pl-10 pr-4 py-3 min-h-[44px] text-base sm:text-sm text-white focus:outline-none focus:border-[#00ff9d] focus:ring-1 focus:ring-[#00ff9d] transition-all shadow-inner"
+                      />
+                    </div>
                   </div>
                 </div>
               </div>

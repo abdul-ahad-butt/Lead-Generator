@@ -1,6 +1,6 @@
 import { Check, Pencil, Trash2, X } from 'lucide-react';
 import type { DirectoryLead, ExtractableField } from './types.ts';
-import type { DirectoryFieldDescriptor } from './excelBridge.ts';
+import { MISSING_FIELD_PLACEHOLDER, type DirectoryFieldDescriptor } from './excelBridge.ts';
 import type { LeadEditDraft } from './LeadPreviewList.tsx';
 import { LeadStatusBadge } from './LeadStatusBadge.tsx';
 
@@ -92,7 +92,9 @@ export const LeadMobileCards = ({
                         field.key === 'phone' ? 'font-mono text-[#00ff9d]' : 'text-slate-200'
                       }`}
                     >
-                      {lead[field.key] || <span className="text-slate-500 italic">—</span>}
+                      {lead[field.key] || (
+                        <span className="text-slate-500 font-mono">{MISSING_FIELD_PLACEHOLDER}</span>
+                      )}
                     </p>
                   )}
                 </div>

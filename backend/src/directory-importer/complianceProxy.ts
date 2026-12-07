@@ -366,15 +366,18 @@ directoryImporterRoutes.delete('/leads/:id', async (c) => {
 })
 
 directoryImporterRoutes.post('/places-search', async (c) => {
-  const apiKey = c.env?.GOOGLE_PLACES_API_KEY
+  const headerKey = c.req.header('X-Google-Places-Key')?.trim()
+  const envKey = c.env?.GOOGLE_PLACES_API_KEY?.trim()
+  const apiKey = headerKey || envKey
+
   if (!apiKey) {
     return c.json(
       {
         ok: false,
         error:
-          'GOOGLE_PLACES_API_KEY secret is not configured on the Worker. Run: npx wrangler secret put GOOGLE_PLACES_API_KEY',
+          'Paste your Google Places API (New) key in the API Key field above to run a live search.',
       },
-      503
+      400
     )
   }
 

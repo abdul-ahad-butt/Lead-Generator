@@ -1309,7 +1309,7 @@ export async function fetchDirectoryViaProxy(
 
 export async function searchPlacesLeads(
   params: { query: string; location: string; maxLeads?: number },
-  options: { baseUrl?: string; fetchImpl?: typeof fetch } = {}
+  options: { baseUrl?: string; apiKey?: string; fetchImpl?: typeof fetch } = {}
 ): Promise<{
   ok: boolean;
   status: number;
@@ -1322,13 +1322,18 @@ export async function searchPlacesLeads(
   const endpoint = `${baseUrl}/api/directory-importer/places-search`;
   const fetcher = options.fetchImpl ?? fetch;
 
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    Accept: 'application/json',
+  };
+  if (options.apiKey?.trim()) {
+    headers['X-Google-Places-Key'] = options.apiKey.trim();
+  }
+
   try {
     const response = await fetcher(endpoint, {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Accept: 'application/json',
-      },
+      headers,
       body: JSON.stringify({
         query: params.query,
         location: params.location,
@@ -1366,8 +1371,8 @@ export async function searchPlacesLeads(
         hasMore: false,
         error:
           payload.error ??
-          (response.status === 503
-            ? 'Missing GOOGLE_PLACES_API_KEY secret on Cloudflare Worker.'
+          (response.status === 400 || response.status === 503
+            ? 'Missing Google Places API key. Paste your key in Live Places Search or configure GOOGLE_PLACES_API_KEY on Cloudflare Worker.'
             : `Upstream HTTP ${response.status} from Places Search.`),
       };
     }
@@ -1409,3 +1414,5 @@ export async function searchPlacesLeads(
     };
   }
 }
+
+export const searchGooglePlacesViaProxy = searchPlacesLeads;

@@ -1,6 +1,9 @@
 import { Check, Pencil, Trash2, X } from 'lucide-react';
 import type { DirectoryLead, ExtractableField } from './types.ts';
-import { DIRECTORY_FIELD_ORDER } from './excelBridge.ts';
+import {
+  DIRECTORY_FIELD_ORDER,
+  MISSING_FIELD_PLACEHOLDER,
+} from './excelBridge.ts';
 import { LeadStatusBadge } from './LeadStatusBadge.tsx';
 import { LeadMobileCards } from './LeadMobileCards.tsx';
 
@@ -135,7 +138,11 @@ export const LeadPreviewList = ({
                       >
                         {isEditing
                           ? renderInputForField(field.key, field.label)
-                          : value || <span className="text-slate-500 italic">—</span>}
+                          : value || (
+                              <span className="text-slate-500 font-mono">
+                                {MISSING_FIELD_PLACEHOLDER}
+                              </span>
+                            )}
                       </td>
                     );
                   })}

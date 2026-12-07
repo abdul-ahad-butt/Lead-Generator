@@ -180,6 +180,13 @@ export function mergeDirectoryLeadsIntoProfiles(
   };
 }
 
+export const MISSING_FIELD_PLACEHOLDER = '-----';
+
+function formatExportCellValue(raw: unknown): string {
+  const trimmed = typeof raw === 'string' ? raw.trim() : String(raw ?? '').trim();
+  return trimmed.length > 0 ? trimmed : MISSING_FIELD_PLACEHOLDER;
+}
+
 function resolveSelectedDescriptors(
   selectedFields?: ExtractableField[]
 ): DirectoryFieldDescriptor[] {
@@ -280,7 +287,7 @@ export function buildSelectedDirectoryWorkbook(
   const descriptors = resolveSelectedDescriptors(selectedFields);
   const headers = descriptors.map((d) => d.label);
   const rows = directoryLeads.map((lead) =>
-    descriptors.map((d) => String(lead[d.key] ?? ''))
+    descriptors.map((d) => formatExportCellValue(lead[d.key]))
   );
 
   const worksheet = buildTextCellSheet(headers, rows, true);
@@ -318,7 +325,7 @@ export function buildDirectoryLeadsCsv(
   const descriptors = resolveSelectedDescriptors(selectedFields);
   const headerLine = descriptors.map((d) => escapeCsvValue(d.label)).join(',');
   const bodyLines = directoryLeads.map((lead) =>
-    descriptors.map((d) => escapeCsvValue(String(lead[d.key] ?? ''))).join(',')
+    descriptors.map((d) => escapeCsvValue(formatExportCellValue(lead[d.key]))).join(',')
   );
   return `\uFEFF${[headerLine, ...bodyLines].join('\r\n')}`;
 }
@@ -353,7 +360,7 @@ export function buildDirectoryLeadsTsv(
   const sanitizeTsvCell = (val: string) => val.replace(/[\t\r\n]+/g, ' ').trim();
   const headerLine = descriptors.map((d) => sanitizeTsvCell(d.label)).join('\t');
   const dataLines = directoryLeads.map((lead) =>
-    descriptors.map((d) => sanitizeTsvCell(String(lead[d.key] ?? ''))).join('\t')
+    descriptors.map((d) => sanitizeTsvCell(formatExportCellValue(lead[d.key]))).join('\t')
   );
   return [headerLine, ...dataLines].join('\n');
 }
@@ -436,7 +443,7 @@ export function buildCombinedWorkbook(
         : DIRECTORY_FIELD_ORDER;
     const headers = [...activeDescriptors.map((d) => d.label), 'Locale', 'Status'];
     const rows = directoryLeads.map((lead) => [
-      ...activeDescriptors.map((d) => String(lead[d.key] ?? '')),
+      ...activeDescriptors.map((d) => formatExportCellValue(lead[d.key])),
       lead.locale,
       lead.isDuplicate ? 'Duplicate' : lead.isValid !== false ? '✓ Valid' : 'Needs Review',
     ]);

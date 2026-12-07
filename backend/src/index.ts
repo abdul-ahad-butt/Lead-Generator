@@ -17,23 +17,36 @@ const ALLOWED_CORS_ORIGINS = new Set([
 
 const PAGES_PREVIEW_ORIGIN_REGEX = /^https:\/\/[a-z0-9-]+\.lead-generator-8wp\.pages\.dev$/
 
+function resolveAllowedCorsOrigin(origin: string | undefined): string | null {
+  if (!origin) return null
+  if (ALLOWED_CORS_ORIGINS.has(origin) || PAGES_PREVIEW_ORIGIN_REGEX.test(origin)) {
+    return origin
+  }
+  return null
+}
+
+function withCorsHeaders(res: Response, origin: string | undefined): Response {
+  const allowedOrigin = resolveAllowedCorsOrigin(origin)
+  if (allowedOrigin) {
+    res.headers.set('Access-Control-Allow-Origin', allowedOrigin)
+    res.headers.set('Vary', 'Origin')
+    res.headers.set('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS')
+    res.headers.set('Access-Control-Allow-Headers', 'Content-Type, Accept, X-Google-Places-Key')
+  }
+  return res
+}
+
 app.use(
   '*',
   cors({
-    origin: (origin) => {
-      if (!origin) return null
-      if (ALLOWED_CORS_ORIGINS.has(origin) || PAGES_PREVIEW_ORIGIN_REGEX.test(origin)) {
-        return origin
-      }
-      return null
-    },
+    origin: (origin) => resolveAllowedCorsOrigin(origin),
     allowMethods: ['GET', 'POST', 'DELETE', 'OPTIONS'],
-    allowHeaders: ['Content-Type', 'Accept'],
+    allowHeaders: ['Content-Type', 'Accept', 'X-Google-Places-Key'],
     maxAge: 86400,
   })
 )
 
-app.options('*', (c) => c.body(null, 204))
+app.options('*', (c) => withCorsHeaders(c.body(null, 204), c.req.header('origin')))
 
 const phoneUtil = PhoneNumberUtil.getInstance()
 
@@ -249,5 +262,20 @@ app.get('/api/metadata', (c) => {
 })
 
 app.route('/api/directory-importer', directoryImporterRoutes)
+
+app.notFound((c) => {
+  return withCorsHeaders(
+    c.json({ ok: false, error: `Route not found: ${c.req.path}` }, 404),
+    c.req.header('origin')
+  )
+})
+
+app.onError((err, c) => {
+  const message = err instanceof Error ? err.message : 'Internal server error'
+  return withCorsHeaders(
+    c.json({ ok: false, error: message }, 500),
+    c.req.header('origin')
+  )
+})
 
 export default app
