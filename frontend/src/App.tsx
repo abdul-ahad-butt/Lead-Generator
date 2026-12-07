@@ -3,7 +3,10 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { usePhoneStateSync } from './usePhoneStateSync';
 import { generateProfiles, type ProfileRecord } from './profileGenerator';
 import { ResultsSection, type ColumnVisibility } from './ResultsSection';
-import { MapPin, Phone, Settings2, CheckCircle2, Zap, LayoutList, RefreshCcw, ChevronDown } from 'lucide-react';
+import { MapPin, Phone, Settings2, CheckCircle2, Zap, LayoutList, RefreshCcw, ChevronDown, ShieldCheck } from 'lucide-react';
+import { DirectoryImporterTab } from './directory-importer/DirectoryImporterTab';
+import { mergeDirectoryLeadsIntoProfiles } from './directory-importer/excelBridge';
+import type { DirectoryLead } from './directory-importer/types';
 
 const ALL_COLUMNS: (keyof ColumnVisibility)[] = [
   'rawPhone',
@@ -35,6 +38,7 @@ export default function App() {
   const [outputFileName, setOutputFileName] = useState<string>('usa_profiles.xlsx');
   const [isGenerating, setIsGenerating] = useState<boolean>(false);
   const [records, setRecords] = useState<ProfileRecord[]>([]);
+  const [activeTab, setActiveTab] = useState<'generator' | 'importer'>('generator');
 
   const [visibleColumns, setVisibleColumns] = useState<ColumnVisibility>({
     rawPhone: true,
@@ -80,6 +84,12 @@ export default function App() {
     setIsGenerating(false);
   };
 
+  const handleMergeDirectoryLeads = (selectedLeads: DirectoryLead[]): number => {
+    const result = mergeDirectoryLeadsIntoProfiles(records, selectedLeads);
+    setRecords(result.merged);
+    return result.addedCount;
+  };
+
   return (
     <div className="min-h-[100dvh] bg-[#0B0F14] text-slate-100 font-sans p-4 md:p-8 selection:bg-[#00ff9d]/30">
       <div className="max-w-6xl mx-auto space-y-8">
@@ -101,9 +111,45 @@ export default function App() {
               Generate state-aligned phone leads, addresses, and export clean Excel reports.
             </p>
           </div>
+
+          <div
+            role="tablist"
+            aria-label="Workspace Modules"
+            className="inline-flex bg-[#141A21] p-1 rounded-xl border border-[#2A3138] w-full md:w-auto"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'generator'}
+              onClick={() => setActiveTab('generator')}
+              className={`flex-1 md:flex-initial min-h-[44px] px-4 py-2 rounded-lg text-xs font-bold flex items-center justify-center gap-2 transition-all ${
+                activeTab === 'generator'
+                  ? 'bg-[#00ff9d] text-[#0B0F14] shadow-[0_0_12px_rgba(0,255,157,0.25)]'
+                  : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              <Zap size={15} />
+              USA Generator
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'importer'}
+              onClick={() => setActiveTab('importer')}
+              className={`flex-1 md:flex-initial min-h-[44px] px-4 py-2 rounded-lg text-xs font-bold flex items-center justify-center gap-2 transition-all ${
+                activeTab === 'importer'
+                  ? 'bg-[#00ff9d] text-[#0B0F14] shadow-[0_0_12px_rgba(0,255,157,0.25)]'
+                  : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              <ShieldCheck size={15} />
+              Directory Importer
+            </button>
+          </div>
         </motion.header>
 
         {/* Top Panel: Data Configuration */}
+        <div className={activeTab === 'generator' ? '' : 'hidden'}>
         <motion.div 
           initial={{ opacity: 0, y: 20 }}
           animate={{ opacity: 1, y: 0 }}
@@ -369,6 +415,15 @@ export default function App() {
             </motion.button>
           </div>
         </motion.div>
+        </div>
+
+        {activeTab === 'importer' && (
+          <DirectoryImporterTab
+            activeProfiles={records}
+            outputFileName={outputFileName}
+            onMergeLeads={handleMergeDirectoryLeads}
+          />
+        )}
 
         {/* Results Section */}
         <AnimatePresence>

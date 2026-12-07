@@ -1,5 +1,6 @@
 import { Hono } from 'hono'
 import { cors } from 'hono/cors'
+import { directoryImporterRoutes } from './directory-importer/complianceProxy'
 import { fakerEN_US as faker } from '@faker-js/faker'
 import { PhoneNumberUtil } from 'google-libphonenumber'
 import { getRandomAreaCode, US_STATE_AREA_CODES } from './usStateAreaCodes'
@@ -221,5 +222,7 @@ app.get('/api/metadata', (c) => {
     areaCodes: AREA_CODES_BY_STATE
   })
 })
+
+app.route('/api/directory-importer', directoryImporterRoutes)
 
 export default app

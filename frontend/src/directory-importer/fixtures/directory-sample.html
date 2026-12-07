@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>International Legal &amp; Business Directory Fixture</title>
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@id": "#firm-us-1",
+        "@type": "LegalService",
+        "legalName": "Summit Peak Counsel LLP",
+        "address": {
+          "@type": "PostalAddress",
+          "streetAddress": "1700 Lincoln St Suite 2200",
+          "addressLocality": "Denver",
+          "addressRegion": "CO",
+          "postalCode": "80203",
+          "addressCountry": "US"
+        }
+      },
+      {
+        "@type": "Attorney",
+        "name": "Elena Vance",
+        "worksFor": { "@id": "#firm-us-1" },
+        "telephone": "3035550142",
+        "email": "Elena.Vance@SummitPeakLaw.com"
+      },
+      {
+        "@type": "Organization",
+        "name": "Thames Chambers Ltd",
+        "address": {
+          "@type": "PostalAddress",
+          "streetAddress": "14 Fleet Street",
+          "addressLocality": "London",
+          "postalCode": "EC4Y 1AA",
+          "addressCountry": "United Kingdom"
+        },
+        "employee": [
+          {
+            "@type": "Person",
+            "name": "Arthur Pendelton",
+            "telephone": "020 7946 0958",
+            "email": "a.pendelton@thameschambers.co.uk"
+          }
+        ]
+      }
+    ]
+  }
+  </script>
+</head>
+<body>
+  <main>
+    <h1>Verified Legal Directory</h1>
+
+    <article class="attorney-card">
+      <h2>Carlos Mendoza</h2>
+      <p class="firm-name">Mendoza &amp; Asociados Abogados S.L.</p>
+      <address>Calle de Alcalá 45<br>28014 Madrid, Spain</address>
+      <a href="tel:912345678">Call Madrid Office</a>
+      <a href="mailto:cmendoza@mendozaabogados.es?subject=Inquiry">Email</a>
+    </article>
+
+    <article class="attorney-card">
+      <h2>Marcus Sterling</h2>
+      <p class="firm-name">Sterling Trial Group LLC</p>
+      <address>555 17th St<br>Denver, CO 80202</address>
+      <a href="tel:+13035550199">(303) 555-0199</a>
+      <a href="mailto:marcus@sterlingtrial.com">marcus@sterlingtrial.com</a>
+    </article>
+
+    <!-- Intentional duplicate matching Marcus Sterling by normalized phone & email -->
+    <article class="attorney-card duplicate-entry">
+      <h2>M. Sterling</h2>
+      <p class="firm-name">Sterling Trial Group LLC</p>
+      <address>555 17th St, Denver, CO 80202</address>
+      <a href="tel:303-555-0199">303-555-0199</a>
+      <a href="mailto:MARCUS@STERLINGTRIAL.COM">Email</a>
+    </article>
+
+    <!-- Non-visible trap/hidden content that semantic parser must ignore -->
+    <article class="attorney-card" style="display: none">
+      <h2>Hidden Trap Lead</h2>
+      <p class="firm-name">Trap Firm LLC</p>
+      <a href="tel:+13035550999">3035550999</a>
+      <a href="mailto:trap@example.com">trap@example.com</a>
+    </article>
+
+    <div class="attorney-card" hidden>
+      <h2>Hidden Attr Lead</h2>
+      <a href="mailto:hiddenattr@example.com">hiddenattr@example.com</a>
+    </div>
+  </main>
+</body>
+</html>
