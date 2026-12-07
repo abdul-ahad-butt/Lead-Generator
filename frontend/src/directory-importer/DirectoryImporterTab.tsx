@@ -5,6 +5,10 @@ import { ExtractionConfigPanel } from './ExtractionConfigPanel.tsx';
 import { ExportActionBar } from './ExportActionBar.tsx';
 import { ImporterSourceControls } from './ImporterSourceControls.tsx';
 import { LeadPreviewList } from './LeadPreviewList.tsx';
+import {
+  EnrichmentProgressBar,
+  ListingConfirmationCard,
+} from './ListingConfirmationCard.tsx';
 import { StatusBanner } from './StatusBanner.tsx';
 import { useDirectoryImporter } from './useDirectoryImporter.ts';
 
@@ -25,29 +29,56 @@ export const DirectoryImporterTab = ({
     <TiltCard3D className="bg-[#141A21]/95 border border-[#2A3138] rounded-2xl p-4 sm:p-6 md:p-8 space-y-6 shadow-2xl overflow-hidden">
       <ImporterSourceControls
         mode={state.mode}
+        placesQuery={state.placesQuery}
+        placesLocation={state.placesLocation}
         urlInput={state.urlInput}
         htmlInput={state.htmlInput}
         snapshotSource={state.snapshotSource}
+        uploadedFilesCount={state.uploadedFilesCount}
         locale={state.locale}
         isProcessing={state.isProcessing}
         isDbBusy={state.isDbBusy}
         hasSelectedFields={state.extractionConfig.selectedFields.length > 0}
         onModeChange={state.setMode}
+        onPlacesQueryChange={state.setPlacesQuery}
+        onPlacesLocationChange={state.setPlacesLocation}
         onUrlChange={state.setUrlInput}
         onHtmlChange={state.setHtmlInput}
         onSnapshotSourceChange={state.setSnapshotSource}
         onLocaleChange={state.setLocale}
         onUploadHtml={state.handleHtmlFileUpload}
+        onSearchPlaces={state.handleSearchPlaces}
         onFetchUrl={state.handleImportFromUrl}
         onParseSnapshot={state.handleParseSnapshot}
         onLoadSaved={state.handleLoadSavedLeads}
         configPanel={
           <ExtractionConfigPanel
             config={state.extractionConfig}
+            enrichFromWebsite={state.enrichFromWebsite}
             onChange={state.setExtractionConfig}
+            onToggleEnrich={state.setEnrichFromWebsite}
           />
         }
       />
+
+      {state.pendingConfirmation && (
+        <ListingConfirmationCard
+          summary={state.pendingConfirmation.summary}
+          limitValue={state.pendingConfirmation.confirmLimit}
+          onChangeLimit={state.updatePendingLimit}
+          onProceed={state.proceedPendingImport}
+          onCancel={state.cancelPendingImport}
+        />
+      )}
+
+      {state.enrichmentProgress && (
+        <EnrichmentProgressBar
+          completed={state.enrichmentProgress.completed}
+          total={state.enrichmentProgress.total}
+          currentHost={state.enrichmentProgress.currentHost}
+          onStop={state.stopEnrichment}
+        />
+      )}
 
       <StatusBanner banner={state.statusBanner} />
 

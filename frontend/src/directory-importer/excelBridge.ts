@@ -23,11 +23,15 @@ export interface DirectoryFieldDescriptor {
 }
 
 export const DIRECTORY_FIELD_ORDER: DirectoryFieldDescriptor[] = [
-  { key: 'fullName', label: 'Full Name' },
-  { key: 'companyOrFirm', label: 'Company / Law Firm' },
+  { key: 'companyOrFirm', label: 'Company / Law Firm Name' },
+  { key: 'contactRole', label: 'Role / Title' },
+  { key: 'fullName', label: 'Contact Name' },
   { key: 'phone', label: 'Phone Number' },
+  { key: 'practiceAreas', label: 'Practice Areas / What They Do' },
   { key: 'email', label: 'Email Address' },
   { key: 'address', label: 'Physical Address' },
+  { key: 'website', label: 'Website URL' },
+  { key: 'hoursOrNotes', label: 'Hours / Notes' },
   { key: 'sourceUrl', label: 'Source URL' },
 ];
 
@@ -254,23 +258,6 @@ function mapProfilesToExistingSchema(records: ProfileRecord[]): Record<string, s
   }));
 }
 
-function mapDirectoryLeadsToSheetRows(leads: DirectoryLead[]): Record<string, string>[] {
-  return leads.map((lead) => ({
-    'Full Name': lead.fullName,
-    'Firm / Company': lead.companyOrFirm,
-    'Phone Number': lead.phone,
-    'Email Address': lead.email,
-    'Physical Address': lead.address,
-    'Locale': lead.locale,
-    'Source URL': lead.sourceUrl,
-    'Status': lead.isDuplicate
-      ? 'Duplicate'
-      : lead.isValid !== false
-      ? '✓ Valid'
-      : 'Needs Review',
-  }));
-}
-
 /**
  * Unchanged pass-through wrapper to the existing US profile Excel exporter.
  */
@@ -443,22 +430,18 @@ export function buildCombinedWorkbook(
   }
 
   if (directoryLeads.length > 0) {
-    if (selectedFields && selectedFields.length > 0) {
-      const descriptors = resolveSelectedDescriptors(selectedFields);
-      const headers = [...descriptors.map((d) => d.label), 'Locale', 'Status'];
-      const rows = directoryLeads.map((lead) => [
-        ...descriptors.map((d) => String(lead[d.key] ?? '')),
-        lead.locale,
-        lead.isDuplicate ? 'Duplicate' : lead.isValid !== false ? '✓ Valid' : 'Needs Review',
-      ]);
-      const dirSheet = buildTextCellSheet(headers, rows, true);
-      XLSX.utils.book_append_sheet(workbook, dirSheet, directorySheetName);
-    } else {
-      const directoryRows = mapDirectoryLeadsToSheetRows(directoryLeads);
-      const directorySheet = XLSX.utils.json_to_sheet(directoryRows);
-      directorySheet['!cols'] = autoFitColumns(directoryRows);
-      XLSX.utils.book_append_sheet(workbook, directorySheet, directorySheetName);
-    }
+    const activeDescriptors =
+      selectedFields && selectedFields.length > 0
+        ? resolveSelectedDescriptors(selectedFields)
+        : DIRECTORY_FIELD_ORDER;
+    const headers = [...activeDescriptors.map((d) => d.label), 'Locale', 'Status'];
+    const rows = directoryLeads.map((lead) => [
+      ...activeDescriptors.map((d) => String(lead[d.key] ?? '')),
+      lead.locale,
+      lead.isDuplicate ? 'Duplicate' : lead.isValid !== false ? '✓ Valid' : 'Needs Review',
+    ]);
+    const dirSheet = buildTextCellSheet(headers, rows, true);
+    XLSX.utils.book_append_sheet(workbook, dirSheet, directorySheetName);
   }
 
   return workbook;

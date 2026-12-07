@@ -747,7 +747,8 @@ export class ComplianceFetcher {
         finalUrl: rawUrl,
         contentType: '',
         html: '',
-        robotsAllowed: true,
+        robotsAllowed: false,
+        robotsStatus: 'unknown',
         crawlDelayMs: this.minDelayMs,
         warnings,
         error: currentValidation.error,
@@ -766,7 +767,8 @@ export class ComplianceFetcher {
           finalUrl: currentUrl.toString(),
           contentType: '',
           html: '',
-          robotsAllowed: true,
+          robotsAllowed: false,
+          robotsStatus: 'unknown',
           crawlDelayMs: this.minDelayMs,
           warnings,
           error: dnsError,
@@ -788,6 +790,7 @@ export class ComplianceFetcher {
           contentType: '',
           html: '',
           robotsAllowed: false,
+          robotsStatus: 'disallowed',
           crawlDelayMs: robots.crawlDelayMs,
           warnings,
           error: robots.reason,
@@ -961,6 +964,7 @@ export class ComplianceFetcher {
         contentType,
         html,
         robotsAllowed: true,
+        robotsStatus: 'allowed',
         crawlDelayMs: robots.crawlDelayMs,
         warnings,
       };
@@ -1021,9 +1025,13 @@ export async function fetchSavedDirectoryLeads(
         id: string;
         fullName?: string;
         companyOrFirm?: string;
+        contactRole?: string;
         phone?: string;
+        practiceAreas?: string;
         email?: string;
         address?: string;
+        website?: string;
+        hoursOrNotes?: string;
         locale?: string;
         sourceUrl?: string;
         createdAt?: string;
@@ -1047,9 +1055,13 @@ export async function fetchSavedDirectoryLeads(
         id: row.id,
         fullName,
         companyOrFirm,
+        contactRole: row.contactRole ?? '',
         phone,
+        practiceAreas: row.practiceAreas ?? '',
         email,
         address: row.address ?? '',
+        website: row.website ?? '',
+        hoursOrNotes: row.hoursOrNotes ?? '',
         locale: normalizePersistedLocale(row.locale),
         sourceUrl: row.sourceUrl ?? 'd1-saved-lead',
         isDuplicate: false,
@@ -1212,7 +1224,8 @@ export async function fetchDirectoryViaProxy(
       finalUrl: rawUrl,
       contentType: '',
       html: '',
-      robotsAllowed: true,
+      robotsAllowed: false,
+      robotsStatus: 'unknown',
       crawlDelayMs: MIN_POLITE_DELAY_MS,
       warnings: [],
       error: validation.error,
@@ -1244,15 +1257,20 @@ export async function fetchDirectoryViaProxy(
         finalUrl: validation.normalizedUrl,
         contentType,
         html: '',
-        robotsAllowed: true,
+        robotsAllowed: false,
+        robotsStatus: 'unknown',
         crawlDelayMs: MIN_POLITE_DELAY_MS,
         warnings: [],
-        error: `Proxy endpoint returned non-JSON response (HTTP ${response.status}). Ensure dev proxy or backend worker is running, or paste a saved HTML snapshot.`,
+        error: `Upstream HTTP ${response.status}: Proxy endpoint returned non-JSON response (${contentType || 'unknown'}). Ensure the Worker is deployed or use Paste / Upload Saved HTML.`,
       };
     }
 
     const payload = (await response.json()) as CompliantFetchResult;
-    if (!payload.robotsAllowed) {
+    const resolvedRobotsStatus =
+      payload.robotsStatus ??
+      (payload.robotsAllowed ? 'allowed' : payload.status === 403 ? 'disallowed' : 'unknown');
+
+    if (resolvedRobotsStatus === 'disallowed') {
       options.onStatus?.({
         stage: 'blocked',
         message: payload.error ?? 'Disallowed by robots.txt.',
@@ -1260,27 +1278,134 @@ export async function fetchDirectoryViaProxy(
     } else if (!payload.ok) {
       options.onStatus?.({
         stage: 'error',
-        message: payload.error ?? `Fetch failed (HTTP ${payload.status}).`,
+        message: payload.error ?? `Upstream HTTP ${payload.status}.`,
         statusCode: payload.status,
       });
     }
-    return payload;
+    return {
+      ...payload,
+      robotsStatus: resolvedRobotsStatus,
+    };
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Network error';
     options.onStatus?.({
       stage: 'error',
-      message: `Unable to reach compliant fetch proxy: ${message}`,
+      message: `CORS/Network error reaching ${endpoint}: ${message}`,
     });
     return {
       ok: false,
-      status: 502,
+      status: 0,
       finalUrl: validation.normalizedUrl,
       contentType: '',
       html: '',
-      robotsAllowed: true,
+      robotsAllowed: false,
+      robotsStatus: 'unknown',
       crawlDelayMs: MIN_POLITE_DELAY_MS,
       warnings: [],
-      error: `Proxy fetch failed: ${message}. You can always import immediately using Paste / Upload Saved HTML.`,
+      error: `CORS/Network error (${message}) reaching ${endpoint}. Ensure the Cloudflare Worker is deployed with CORS enabled, or use Paste / Upload Saved HTML.`,
+    };
+  }
+}
+
+export async function searchPlacesLeads(
+  params: { query: string; location: string; maxLeads?: number },
+  options: { baseUrl?: string; fetchImpl?: typeof fetch } = {}
+): Promise<{
+  ok: boolean;
+  status: number;
+  leads: DirectoryLead[];
+  totalFound: number;
+  hasMore: boolean;
+  error?: string;
+}> {
+  const baseUrl = (options.baseUrl ?? getDirectoryApiBaseUrl()).replace(/\/+$/, '');
+  const endpoint = `${baseUrl}/api/directory-importer/places-search`;
+  const fetcher = options.fetchImpl ?? fetch;
+
+  try {
+    const response = await fetcher(endpoint, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+      },
+      body: JSON.stringify({
+        query: params.query,
+        location: params.location,
+        maxLeads: params.maxLeads ?? 20,
+      }),
+    });
+
+    const contentType = response.headers.get('content-type') ?? '';
+    if (!contentType.includes('application/json')) {
+      return {
+        ok: false,
+        status: response.status,
+        leads: [],
+        totalFound: 0,
+        hasMore: false,
+        error: `Upstream HTTP ${response.status} from ${endpoint} (non-JSON response).`,
+      };
+    }
+
+    const payload = (await response.json()) as {
+      ok?: boolean;
+      status?: number;
+      leads?: Array<Partial<DirectoryLead>>;
+      totalFound?: number;
+      hasMore?: boolean;
+      error?: string;
+    };
+
+    if (!response.ok || !payload.ok) {
+      return {
+        ok: false,
+        status: response.status,
+        leads: [],
+        totalFound: 0,
+        hasMore: false,
+        error:
+          payload.error ??
+          (response.status === 503
+            ? 'Missing GOOGLE_PLACES_API_KEY secret on Cloudflare Worker.'
+            : `Upstream HTTP ${response.status} from Places Search.`),
+      };
+    }
+
+    const mappedLeads: DirectoryLead[] = (payload.leads ?? []).map((item, idx) => ({
+      id: item.id || `places-${idx + 1}`,
+      companyOrFirm: item.companyOrFirm ?? '',
+      contactRole: item.contactRole ?? '',
+      fullName: item.fullName ?? '',
+      phone: item.phone ?? '',
+      practiceAreas: item.practiceAreas ?? params.query,
+      email: item.email ?? '',
+      address: item.address ?? '',
+      website: item.website ?? '',
+      hoursOrNotes: item.hoursOrNotes ?? '',
+      locale: normalizePersistedLocale(item.locale),
+      sourceUrl: item.sourceUrl ?? '',
+      isDuplicate: false,
+      isValid: Boolean((item.companyOrFirm || item.fullName) && (item.phone || item.address)),
+      extractionSource: 'google-places',
+    }));
+
+    return {
+      ok: true,
+      status: response.status,
+      leads: mappedLeads,
+      totalFound: payload.totalFound ?? mappedLeads.length,
+      hasMore: Boolean(payload.hasMore),
+    };
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Network error';
+    return {
+      ok: false,
+      status: 0,
+      leads: [],
+      totalFound: 0,
+      hasMore: false,
+      error: `CORS/Network error reaching ${endpoint}: ${message}`,
     };
   }
 }

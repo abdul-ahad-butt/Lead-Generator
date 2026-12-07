@@ -5,11 +5,15 @@ import { LeadStatusBadge } from './LeadStatusBadge.tsx';
 import { LeadMobileCards } from './LeadMobileCards.tsx';
 
 export interface LeadEditDraft {
-  fullName: string;
   companyOrFirm: string;
+  contactRole: string;
+  fullName: string;
   phone: string;
+  practiceAreas: string;
   email: string;
   address: string;
+  website: string;
+  hoursOrNotes: string;
   sourceUrl: string;
 }
 
@@ -115,16 +119,16 @@ export const LeadPreviewList = ({
                   </td>
 
                   {activeFields.map((field) => {
-                    const value = lead[field.key];
+                    const value = lead[field.key] ?? '';
                     return (
                       <td
                         key={field.key}
                         className={`py-3 px-4 ${
-                          field.key === 'fullName'
+                          field.key === 'companyOrFirm' || field.key === 'fullName'
                             ? 'font-semibold text-white'
                             : field.key === 'phone'
                             ? 'font-mono text-xs whitespace-nowrap'
-                            : field.key === 'email' || field.key === 'sourceUrl'
+                            : field.key === 'email' || field.key === 'website' || field.key === 'sourceUrl'
                             ? 'text-xs text-slate-300 break-all'
                             : 'text-xs text-slate-300'
                         }`}

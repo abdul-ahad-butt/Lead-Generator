@@ -15,14 +15,23 @@ import {
   parseRetryAfterMs,
   parseRobotsTxt,
   saveDirectoryLeadsToDb,
+  searchPlacesLeads,
   validateTargetUrl,
 } from '../src/directory-importer/complianceFetcher.ts';
 import { getDirectoryApiBaseUrl } from '../src/directory-importer/apiConfig.ts';
 import {
+  detectDirectoryListingSummary,
   formatPhoneForLocale,
+  isRfcValidEmail,
   parseDirectoryHtml,
   resolveLocale,
+  selectPrimaryContact,
 } from '../src/directory-importer/structuredParser.ts';
+import { enrichSingleLeadFromWebsite } from '../src/directory-importer/websiteEnricher.ts';
+import {
+  mapGooglePlaceToLead,
+  searchGooglePlacesLeads,
+} from '../../backend/src/directory-importer/googlePlaces.ts';
 import { deduplicateLeads } from '../src/directory-importer/deduplicator.ts';
 import {
   buildCombinedWorkbook,
@@ -422,17 +431,21 @@ describe('Compliant Directory Lead Importer', () => {
       );
       assert.equal(dirRows.length, 4);
       assert.deepEqual(Object.keys(dirRows[0]), [
-        'Full Name',
-        'Firm / Company',
+        'Company / Law Firm Name',
+        'Role / Title',
+        'Contact Name',
         'Phone Number',
+        'Practice Areas / What They Do',
         'Email Address',
         'Physical Address',
-        'Locale',
+        'Website URL',
+        'Hours / Notes',
         'Source URL',
+        'Locale',
         'Status',
       ]);
 
-      const madridRow = dirRows.find((r) => r['Full Name'] === 'Carlos Mendoza');
+      const madridRow = dirRows.find((r) => r['Contact Name'] === 'Carlos Mendoza');
       assert.ok(madridRow);
       assert.equal(madridRow['Phone Number'], '+34 912 345 678');
       assert.equal(madridRow['Locale'], 'ES');
@@ -673,7 +686,7 @@ describe('Compliant Directory Lead Importer', () => {
     const rows = XLSX.utils.sheet_to_json<Record<string, string>>(ws);
     assert.equal(rows.length, 4);
     assert.deepEqual(Object.keys(rows[0]), [
-      'Full Name',
+      'Contact Name',
       'Phone Number',
       'Email Address',
     ]);
@@ -689,7 +702,7 @@ describe('Compliant Directory Lead Importer', () => {
     // 2. UTF-8 BOM RFC-4180 CSV export with Spanish address accents & commas
     const csv = buildDirectoryLeadsCsv(parsed.leads, ['fullName', 'phone', 'address']);
     assert.equal(csv.startsWith('\uFEFF'), true);
-    assert.ok(csv.includes('Full Name,Phone Number,Physical Address'));
+    assert.ok(csv.includes('Contact Name,Phone Number,Physical Address'));
     assert.ok(csv.includes('"+1 (303) 555-0142"') || csv.includes('+1 (303) 555-0142'));
     assert.ok(csv.includes('"Calle de Alcalá 45, 28014 Madrid, Spain"'));
 
@@ -697,8 +710,243 @@ describe('Compliant Directory Lead Importer', () => {
     const tsv = buildDirectoryLeadsTsv(parsed.leads, selectedFields);
     const tsvLines = tsv.split('\n');
     assert.equal(tsvLines.length, 5);
-    assert.equal(tsvLines[0], 'Full Name\tPhone Number\tEmail Address');
+    assert.equal(tsvLines[0], 'Contact Name\tPhone Number\tEmail Address');
     assert.ok(tsvLines.some((line) => line.includes('+44 20 7946 0958')));
     assert.ok(tsvLines.some((line) => line.includes('+34 912 345 678')));
+
+    // 4. Full 10-column .xlsx header order check
+    const fullWb = buildSelectedDirectoryWorkbook(parsed.leads, [
+      'companyOrFirm',
+      'contactRole',
+      'fullName',
+      'phone',
+      'practiceAreas',
+      'email',
+      'address',
+      'website',
+      'hoursOrNotes',
+      'sourceUrl',
+    ]);
+    const fullBuf = XLSX.write(fullWb, { type: 'buffer', bookType: 'xlsx' }) as Buffer;
+    const fullReopened = XLSX.read(fullBuf, { type: 'buffer' });
+    const fullRows = XLSX.utils.sheet_to_json<Record<string, string>>(
+      fullReopened.Sheets['Directory Leads']
+    );
+    assert.deepEqual(Object.keys(fullRows[0]), [
+      'Company / Law Firm Name',
+      'Role / Title',
+      'Contact Name',
+      'Phone Number',
+      'Practice Areas / What They Do',
+      'Email Address',
+      'Physical Address',
+      'Website URL',
+      'Hours / Notes',
+      'Source URL',
+    ]);
+    const phoneD2 = fullReopened.Sheets['Directory Leads']['D2'] as XLSX.CellObject;
+    assert.equal(phoneD2.t, 's');
+  });
+
+  it('resolves leadership priority (CEO > Co-Founder > Founder > untitled) cleanly', () => {
+    assert.deepEqual(
+      selectPrimaryContact([
+        { name: 'Alice', role: 'Founder' },
+        { name: 'Bob', role: 'Co-Founder' },
+        { name: 'Carol', role: 'Chief Executive Officer' },
+      ]),
+      { fullName: 'Carol', contactRole: 'CEO' }
+    );
+
+    assert.deepEqual(
+      selectPrimaryContact([
+        { name: 'Alice', role: 'Founding Attorney' },
+        { name: 'Bob', role: 'Cofounder' },
+      ]),
+      { fullName: 'Bob', contactRole: 'Co-Founder' }
+    );
+
+    assert.deepEqual(
+      selectPrimaryContact([{ name: 'Lisa R. Kane', role: 'Founder' }]),
+      { fullName: 'Lisa R. Kane', contactRole: 'Founder' }
+    );
+
+    assert.deepEqual(selectPrimaryContact([{ name: 'Jordan Lee' }]), {
+      fullName: 'Jordan Lee',
+      contactRole: '',
+    });
+
+    assert.deepEqual(
+      selectPrimaryContact([
+        { name: 'First Person', role: 'Partner' },
+        { name: 'Second Person', role: 'Associate' },
+      ]),
+      { fullName: 'First Person', contactRole: 'Partner' }
+    );
+
+    assert.deepEqual(selectPrimaryContact([]), { fullName: '', contactRole: '' });
+  });
+
+  it('ignores Email Us / Send a message links, detects Results 1 to 20 of 27, and enriches from firm site', async () => {
+    const directoryPageHtml = `
+      <!doctype html><html><body><main>
+        <article class="firm-card">
+          <h2>Lisa Kane and Associates</h2>
+          <p>Employment Rights Lawyers Serving Yorkville, IL</p>
+          <address>980 North Michigan Avenue, Suite 1080, Chicago, IL 60611</address>
+          <a href="tel:312-606-0383">312-606-0383</a>
+          <a href="/contact#send">Email Us</a>
+          <a href="https://www.lisakaneassociates.com/">Visit Website</a>
+          <p>Hours: 8:00 a.m. - 5:00 p.m.; Appointments: Weekday</p>
+        </article>
+        <p>Results 1 to 20 of 27</p>
+      </main></body></html>
+    `;
+
+    assert.equal(isRfcValidEmail('Email Us'), false);
+    assert.equal(isRfcValidEmail('Send a message'), false);
+    assert.equal(isRfcValidEmail('avatar@2x.png'), false);
+    assert.equal(isRfcValidEmail('lisakane@sbcglobal.net'), true);
+
+    const summary = detectDirectoryListingSummary(directoryPageHtml);
+    assert.equal(summary.currentPageCount, 1);
+    assert.equal(summary.totalDirectoryCount, 27);
+    assert.equal(summary.rangeLabel, 'Results 1 to 20 of 27');
+
+    const parsed = parseDirectoryHtml(directoryPageHtml, {
+      locale: 'US',
+      sourceUrl: 'https://lawyers.findlaw.com/yorkville',
+    });
+    assert.equal(parsed.leads.length, 1);
+    assert.equal(parsed.leads[0].companyOrFirm, 'Lisa Kane and Associates');
+    assert.equal(parsed.leads[0].email, '');
+    assert.equal(parsed.leads[0].website, 'https://www.lisakaneassociates.com/');
+    assert.equal(
+      parsed.leads[0].hoursOrNotes,
+      '8:00 a.m. - 5:00 p.m.; Appointments: Weekday'
+    );
+
+    const firmSiteHtml = `
+      <!doctype html><html><body><main>
+        <h1>Lisa Kane &amp; Associates</h1>
+        <p>Founding attorney Lisa R. Kane represents employees across Illinois.</p>
+        <footer>
+          <a href="tel:3126060383">Call Us: 312-606-0383</a>
+          <a href="mailto:lisakane@sbcglobal.net">Email Us: lisakane@sbcglobal.net</a>
+          <a href="/contact">Send a Message</a>
+        </footer>
+      </main></body></html>
+    `;
+
+    const enrichedRes = await enrichSingleLeadFromWebsite(parsed.leads[0], {
+      proxyEndpoint: '/api/directory-importer/fetch',
+      fetchImpl: async () =>
+        new Response(
+          JSON.stringify({
+            ok: true,
+            status: 200,
+            finalUrl: 'https://www.lisakaneassociates.com/',
+            contentType: 'text/html',
+            html: firmSiteHtml,
+            robotsAllowed: true,
+            robotsStatus: 'allowed',
+            crawlDelayMs: 2000,
+            warnings: [],
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        ),
+    });
+
+    assert.equal(enrichedRes.enriched, true);
+    assert.equal(enrichedRes.lead.email, 'lisakane@sbcglobal.net');
+    assert.equal(enrichedRes.lead.fullName, 'Lisa R. Kane');
+    assert.equal(enrichedRes.lead.contactRole, 'Founder');
+  });
+
+  it('maps Google Places API (New) responses accurately and flags unknown robotsStatus on transport error', async () => {
+    const mapped = mapGooglePlaceToLead(
+      {
+        id: 'ChIJ123',
+        displayName: { text: 'Cornfield and Feldman LLP' },
+        formattedAddress: '25 E Washington St #1400, Chicago, IL 60602, USA',
+        nationalPhoneNumber: '(312) 272-1234',
+        internationalPhoneNumber: '+1 312-272-1234',
+        websiteUri: 'https://cornfieldandfeldman.com/',
+        googleMapsUri: 'https://maps.google.com/?cid=999',
+        primaryTypeDisplayName: { text: 'Employment Attorney' },
+        regularOpeningHours: {
+          weekdayDescriptions: ['Monday: 9:00 AM - 5:00 PM', 'Tuesday: 9:00 AM - 5:00 PM'],
+        },
+      },
+      'Employment Lawyer'
+    );
+
+    assert.equal(mapped.companyOrFirm, 'Cornfield and Feldman LLP');
+    assert.equal(mapped.phone, '(312) 272-1234');
+    assert.equal(mapped.practiceAreas, 'Employment Attorney');
+    assert.equal(mapped.website, 'https://cornfieldandfeldman.com/');
+    assert.equal(mapped.sourceUrl, 'https://maps.google.com/?cid=999');
+    assert.equal(mapped.locale, 'US');
+    assert.match(mapped.hoursOrNotes, /Monday: 9:00 AM - 5:00 PM/);
+
+    const placesSearchRes = await searchGooglePlacesLeads(
+      { query: 'Employment Lawyer', location: 'Yorkville, IL', maxLeads: 10 },
+      'test-api-key',
+      {
+        fetchImpl: async (input, init) => {
+          assert.equal(input, 'https://places.googleapis.com/v1/places:searchText');
+          const headers = new Headers(init?.headers);
+          assert.equal(headers.get('X-Goog-Api-Key'), 'test-api-key');
+          return new Response(
+            JSON.stringify({
+              places: [
+                {
+                  id: 'p1',
+                  displayName: { text: 'Yorkville Labor Counsel' },
+                  formattedAddress: '101 Bridge St, Yorkville, IL 60560',
+                  nationalPhoneNumber: '(630) 555-0140',
+                },
+              ],
+            }),
+            { status: 200, headers: { 'content-type': 'application/json' } }
+          );
+        },
+        sleep: async () => {},
+      }
+    );
+    assert.equal(placesSearchRes.ok, true);
+    assert.equal(placesSearchRes.totalFound, 1);
+    assert.equal(placesSearchRes.leads[0].companyOrFirm, 'Yorkville Labor Counsel');
+
+    // Client wrapper surfaces 503 missing key clearly
+    const missingKeyClient = await searchPlacesLeads(
+      { query: 'Lawyer', location: 'Yorkville, IL' },
+      {
+        baseUrl: 'https://lead-generator.abdulahadbutt420.workers.dev',
+        fetchImpl: async () =>
+          new Response(
+            JSON.stringify({
+              ok: false,
+              error: 'GOOGLE_PLACES_API_KEY secret is not configured on the Worker.',
+            }),
+            { status: 503, headers: { 'content-type': 'application/json' } }
+          ),
+      }
+    );
+    assert.equal(missingKeyClient.ok, false);
+    assert.equal(missingKeyClient.status, 503);
+    assert.match(missingKeyClient.error ?? '', /GOOGLE_PLACES_API_KEY/);
+
+    // Transport error on proxy fetch must report robotsStatus: 'unknown' (NEVER 'allowed')
+    const failedProxy = await fetchDirectoryViaProxy('https://lawyers.findlaw.com/test', {
+      proxyEndpoint: 'https://lead-generator.abdulahadbutt420.workers.dev/api/directory-importer/fetch',
+      fetchImpl: async () => {
+        throw new TypeError('Failed to fetch');
+      },
+    });
+    assert.equal(failedProxy.ok, false);
+    assert.equal(failedProxy.robotsAllowed, false);
+    assert.equal(failedProxy.robotsStatus, 'unknown');
+    assert.match(failedProxy.error ?? '', /CORS\/Network error/i);
   });
 });

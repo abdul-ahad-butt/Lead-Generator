@@ -29,8 +29,11 @@ app.use(
     },
     allowMethods: ['GET', 'POST', 'DELETE', 'OPTIONS'],
     allowHeaders: ['Content-Type', 'Accept'],
+    maxAge: 86400,
   })
 )
+
+app.options('*', (c) => c.body(null, 204))
 
 const phoneUtil = PhoneNumberUtil.getInstance()
 

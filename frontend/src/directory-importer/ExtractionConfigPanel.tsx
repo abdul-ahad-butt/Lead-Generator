@@ -4,7 +4,9 @@ import { DIRECTORY_FIELD_ORDER } from './excelBridge.ts';
 
 interface ExtractionConfigPanelProps {
   config: ExtractionConfig;
+  enrichFromWebsite: boolean;
   onChange: (next: ExtractionConfig) => void;
+  onToggleEnrich: (next: boolean) => void;
 }
 
 const COUNT_PRESETS: { label: string; value: number | null }[] = [
@@ -16,12 +18,37 @@ const COUNT_PRESETS: { label: string; value: number | null }[] = [
 ];
 
 const FIELD_PRESETS: { label: string; fields: ExtractableField[] }[] = [
-  { label: 'All Fields', fields: ['fullName', 'companyOrFirm', 'phone', 'email', 'address', 'sourceUrl'] },
-  { label: 'Contact Essentials', fields: ['fullName', 'phone', 'email'] },
-  { label: 'Business Card', fields: ['fullName', 'companyOrFirm', 'phone', 'address'] },
+  {
+    label: 'All Fields',
+    fields: [
+      'companyOrFirm',
+      'contactRole',
+      'fullName',
+      'phone',
+      'practiceAreas',
+      'email',
+      'address',
+      'website',
+      'hoursOrNotes',
+      'sourceUrl',
+    ],
+  },
+  {
+    label: 'Contact Essentials',
+    fields: ['companyOrFirm', 'contactRole', 'fullName', 'phone', 'email'],
+  },
+  {
+    label: 'Business Card',
+    fields: ['companyOrFirm', 'fullName', 'phone', 'practiceAreas', 'address', 'website'],
+  },
 ];
 
-export const ExtractionConfigPanel = ({ config, onChange }: ExtractionConfigPanelProps) => {
+export const ExtractionConfigPanel = ({
+  config,
+  enrichFromWebsite,
+  onChange,
+  onToggleEnrich,
+}: ExtractionConfigPanelProps) => {
   const toggleFieldIncluded = (field: ExtractableField) => {
     const isIncluded = config.selectedFields.includes(field);
     onChange({
@@ -193,26 +220,50 @@ export const ExtractionConfigPanel = ({ config, onChange }: ExtractionConfigPane
           </p>
         )}
 
-        <div className="flex items-center justify-between gap-3 pt-1">
-          <label htmlFor="skip-incomplete-toggle" className="text-xs sm:text-sm font-medium text-slate-300 cursor-pointer select-none">
-            Skip leads missing required fields
-          </label>
-          <button
-            id="skip-incomplete-toggle"
-            type="button"
-            role="switch"
-            aria-checked={config.skipIncompleteRows}
-            onClick={() => onChange({ ...config, skipIncompleteRows: !config.skipIncompleteRows })}
-            className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full border transition-colors ${
-              config.skipIncompleteRows ? 'bg-[#00ff9d] border-[#00ff9d]' : 'bg-[#141A21] border-[#2A3138]'
-            }`}
-          >
-            <span
-              className={`inline-block h-5 w-5 rounded-full bg-[#0B0F14] shadow transition-transform ${
-                config.skipIncompleteRows ? 'translate-x-6' : 'translate-x-1'
+        <div className="space-y-2.5 pt-1">
+          <div className="flex items-center justify-between gap-3">
+            <label htmlFor="skip-incomplete-toggle" className="text-xs sm:text-sm font-medium text-slate-300 cursor-pointer select-none">
+              Skip leads missing required fields
+            </label>
+            <button
+              id="skip-incomplete-toggle"
+              type="button"
+              role="switch"
+              aria-checked={config.skipIncompleteRows}
+              onClick={() => onChange({ ...config, skipIncompleteRows: !config.skipIncompleteRows })}
+              className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full border transition-colors ${
+                config.skipIncompleteRows ? 'bg-[#00ff9d] border-[#00ff9d]' : 'bg-[#141A21] border-[#2A3138]'
               }`}
-            />
-          </button>
+            >
+              <span
+                className={`inline-block h-5 w-5 rounded-full bg-[#0B0F14] shadow transition-transform ${
+                  config.skipIncompleteRows ? 'translate-x-6' : 'translate-x-1'
+                }`}
+              />
+            </button>
+          </div>
+
+          <div className="flex items-center justify-between gap-3">
+            <label htmlFor="enrich-website-toggle" className="text-xs sm:text-sm font-medium text-slate-300 cursor-pointer select-none">
+              Enrich Missing Email / Contact from Firm Website (robots.txt compliant)
+            </label>
+            <button
+              id="enrich-website-toggle"
+              type="button"
+              role="switch"
+              aria-checked={enrichFromWebsite}
+              onClick={() => onToggleEnrich(!enrichFromWebsite)}
+              className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full border transition-colors ${
+                enrichFromWebsite ? 'bg-[#00ff9d] border-[#00ff9d]' : 'bg-[#141A21] border-[#2A3138]'
+              }`}
+            >
+              <span
+                className={`inline-block h-5 w-5 rounded-full bg-[#0B0F14] shadow transition-transform ${
+                  enrichFromWebsite ? 'translate-x-6' : 'translate-x-1'
+                }`}
+              />
+            </button>
+          </div>
         </div>
       </div>
     </div>

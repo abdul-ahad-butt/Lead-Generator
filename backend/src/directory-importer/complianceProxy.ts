@@ -9,6 +9,7 @@ import {
   type DirectoryImporterBindings,
   type DirectoryLeadInput,
 } from './d1Store'
+import { searchGooglePlacesLeads } from './googlePlaces'
 
 const IMPORTER_USER_AGENT = 'LeadGenerator-Importer/1.0'
 const MIN_POLITE_DELAY_MS = 2000
@@ -364,6 +365,38 @@ directoryImporterRoutes.delete('/leads/:id', async (c) => {
   return c.json({ ok: true, ...result })
 })
 
+directoryImporterRoutes.post('/places-search', async (c) => {
+  const apiKey = c.env?.GOOGLE_PLACES_API_KEY
+  if (!apiKey) {
+    return c.json(
+      {
+        ok: false,
+        error:
+          'GOOGLE_PLACES_API_KEY secret is not configured on the Worker. Run: npx wrangler secret put GOOGLE_PLACES_API_KEY',
+      },
+      503
+    )
+  }
+
+  let body: { query?: string; location?: string; maxLeads?: number }
+  try {
+    body = await c.req.json<{ query?: string; location?: string; maxLeads?: number }>()
+  } catch {
+    return c.json({ ok: false, error: 'Invalid JSON request body.' }, 400)
+  }
+
+  const result = await searchGooglePlacesLeads(
+    {
+      query: typeof body?.query === 'string' ? body.query : '',
+      location: typeof body?.location === 'string' ? body.location : '',
+      maxLeads: body?.maxLeads,
+    },
+    apiKey
+  )
+
+  return c.json(result, result.ok ? 200 : (result.status as 400 | 502 | 503))
+})
+
 directoryImporterRoutes.post('/fetch', async (c) => {
   let body: { url?: string }
   try {
@@ -376,7 +409,8 @@ directoryImporterRoutes.post('/fetch', async (c) => {
         finalUrl: '',
         contentType: '',
         html: '',
-        robotsAllowed: true,
+        robotsAllowed: false,
+        robotsStatus: 'unknown',
         crawlDelayMs: MIN_POLITE_DELAY_MS,
         warnings: [],
         error: 'Invalid JSON request body.',
@@ -395,7 +429,8 @@ directoryImporterRoutes.post('/fetch', async (c) => {
         finalUrl: rawUrl,
         contentType: '',
         html: '',
-        robotsAllowed: true,
+        robotsAllowed: false,
+        robotsStatus: 'unknown',
         crawlDelayMs: MIN_POLITE_DELAY_MS,
         warnings: [],
         error: validation.error,
@@ -457,9 +492,10 @@ directoryImporterRoutes.post('/fetch', async (c) => {
             contentType: '',
             html: '',
             robotsAllowed: false,
+            robotsStatus: 'unknown',
             crawlDelayMs: MIN_POLITE_DELAY_MS,
             warnings,
-            error: `Could not verify ${origin}/robots.txt. Use Paste / Upload Saved HTML instead.`,
+            error: `Could not verify ${origin}/robots.txt (${robotsRes.error ?? 'network failure'}). Use Paste / Upload Saved HTML or Live Places Search.`,
           },
           502
         )
@@ -532,9 +568,10 @@ directoryImporterRoutes.post('/fetch', async (c) => {
           contentType: '',
           html: '',
           robotsAllowed: false,
+          robotsStatus: 'disallowed',
           crawlDelayMs: MIN_POLITE_DELAY_MS,
           warnings,
-          error: `${cached.warning ?? 'robots.txt unavailable'}; use Paste / Upload Saved HTML or an official API.`,
+          error: `${cached.warning ?? 'robots.txt unavailable'}; use Paste / Upload Saved HTML or Live Places Search.`,
         },
         403
       )
@@ -551,9 +588,10 @@ directoryImporterRoutes.post('/fetch', async (c) => {
           contentType: '',
           html: '',
           robotsAllowed: false,
+          robotsStatus: 'disallowed',
           crawlDelayMs: effectiveDelay,
           warnings,
-          error: `Disallowed by ${origin}/robots.txt (${robotsEval.matchedRule ?? 'Disallow'}). Use Paste / Upload Saved HTML or an official API.`,
+          error: `Disallowed by robots.txt (${robotsEval.matchedRule ?? 'Disallow'}). Use Paste / Upload Saved HTML or Live Places Search.`,
         },
         403
       )
@@ -633,9 +671,10 @@ directoryImporterRoutes.post('/fetch', async (c) => {
           contentType,
           html: '',
           robotsAllowed: true,
+          robotsStatus: 'allowed',
           crawlDelayMs: effectiveDelay,
           warnings,
-          error: `Target URL returned HTTP ${pageRes.response.status}.`,
+          error: `Upstream HTTP ${pageRes.response.status} from ${currentUrl.hostname}. Try Live Places Search or Paste / Upload Saved HTML.`,
         },
         pageRes.response.status as 400
       )
@@ -666,6 +705,7 @@ directoryImporterRoutes.post('/fetch', async (c) => {
       contentType,
       html,
       robotsAllowed: true,
+      robotsStatus: 'allowed',
       crawlDelayMs: effectiveDelay,
       warnings,
     })

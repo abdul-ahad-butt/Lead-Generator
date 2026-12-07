@@ -7,6 +7,24 @@ interface StatusBannerProps {
 }
 
 export const StatusBanner = ({ banner }: StatusBannerProps) => {
+  const robotsBadge =
+    banner?.robotsStatus === 'allowed'
+      ? {
+          label: 'robots.txt: Allowed',
+          cls: 'bg-[#00ff9d]/10 text-[#00ff9d] border-[#00ff9d]/25',
+        }
+      : banner?.robotsStatus === 'disallowed'
+      ? {
+          label: 'robots.txt: Disallowed',
+          cls: 'bg-rose-500/15 text-rose-300 border-rose-500/30',
+        }
+      : banner?.robotsStatus === 'unknown'
+      ? {
+          label: 'robots.txt: Unknown',
+          cls: 'bg-slate-700/40 text-slate-300 border-slate-500/40',
+        }
+      : null;
+
   return (
     <AnimatePresence>
       {banner && (
@@ -39,15 +57,11 @@ export const StatusBanner = ({ banner }: StatusBannerProps) => {
               <span>{banner.title}</span>
             </div>
 
-            {banner.robotsAllowed !== undefined && (
+            {robotsBadge && (
               <span
-                className={`text-[11px] font-bold uppercase tracking-wider px-2.5 py-1 rounded-md border ${
-                  banner.robotsAllowed
-                    ? 'bg-[#00ff9d]/10 text-[#00ff9d] border-[#00ff9d]/25'
-                    : 'bg-rose-500/15 text-rose-300 border-rose-500/30'
-                }`}
+                className={`text-[11px] font-bold uppercase tracking-wider px-2.5 py-1 rounded-md border ${robotsBadge.cls}`}
               >
-                robots.txt: {banner.robotsAllowed ? 'Allowed' : 'Disallowed'}
+                {robotsBadge.label}
               </span>
             )}
           </div>

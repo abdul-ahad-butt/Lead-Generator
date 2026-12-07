@@ -72,7 +72,7 @@ export const LeadMobileCards = ({
                   className="h-4 w-4 accent-[#00ff9d] shrink-0"
                 />
                 <span className="font-bold text-sm text-white truncate">
-                  {lead.fullName || lead.companyOrFirm || 'Lead'}
+                  {lead.companyOrFirm || lead.fullName || 'Lead'}
                 </span>
               </div>
               <LeadStatusBadge lead={lead} isMerged={isMerged} />

@@ -58,12 +58,13 @@ function directoryImporterDevProxy(): Plugin {
       })
     })
 
-    // Forward D1 persistence & health routes in local dev to Wrangler (`127.0.0.1:8787`)
+    // Forward D1 persistence, Places Search & health routes in local dev to Wrangler (`127.0.0.1:8787`)
     middlewares.use('/api/directory-importer', async (req, res, next) => {
       const reqUrl = req.url ?? ''
       if (
         !reqUrl.startsWith('/leads') &&
-        !reqUrl.startsWith('/health')
+        !reqUrl.startsWith('/health') &&
+        !reqUrl.startsWith('/places-search')
       ) {
         next()
         return

@@ -4,6 +4,7 @@ import type {
   ExtractionConfig,
   ImportResponse,
   LeadLocale,
+  ListingCountSummary,
   ResolvedLocale,
 } from './types.ts';
 import {
@@ -31,15 +32,102 @@ const FIRM_INDICATOR_REGEX =
   /\b(llp|llc|pllc|inc\.?|ltd\.?|limited|p\.?c\.?|p\.?a\.?|s\.?l\.?|s\.?a\.?|gmbh|abogados|bufete|despacho|solicitors|chambers|barristers|associates|partners|law\s+firm|law\s+office|law\s+offices|law\s+group|legal\s+group|legal\s+services)\b|&/i;
 
 const CTA_NOISE_REGEX =
-  /^(call(\s+now)?|email|send\s+email|website|visit\s+website|view\s+profile|more\s+info|contact(\s+us)?|directions|get\s+directions|book\s+consultation|tel|phone|office|address)\b[:\s]*$/i;
+  /^(call(\s+now)?|email(\s+us)?|send\s+(?:a\s+)?message|send\s+email|website|visit\s+website|view\s+profile|firm\s+profile|more\s+info|contact(\s+us)?|directions|get\s+directions|book\s+consultation|tel|phone|office|address)\b[:\s]*$/i;
 
 const UK_POSTCODE_REGEX = /\b[A-Z]{1,2}\d[A-Z\d]?\s*\d[A-Z]{2}\b/i;
 const US_STATE_ZIP_REGEX =
   /\b(?:AL|AK|AZ|AR|CA|CO|CT|DE|DC|FL|GA|HI|ID|IL|IN|IA|KS|KY|LA|ME|MD|MA|MI|MN|MS|MO|MT|NE|NV|NH|NJ|NM|NY|NC|ND|OH|OK|OR|PA|RI|SC|SD|TN|TX|UT|VT|VA|WA|WV|WI|WY)\s+\d{5}(?:-\d{4})?\b/;
 const ES_POSTCODE_REGEX = /\b(?:0[1-9]|[1-4]\d|5[0-2])\d{3}\b/;
-const EMAIL_TEXT_REGEX = /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/;
+const EMAIL_TEXT_REGEX = /[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+/;
+const STRICT_EMAIL_REGEX =
+  /^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+$/;
+const ASSET_EMAIL_SUFFIX_REGEX = /\.(?:png|jpe?g|gif|svg|webp|ico|css|js)$/i;
 const PHONE_TEXT_REGEX =
   /(?:\+\d{1,3}[\s.-]?)?(?:\(0?\d{1,4}\)[\s.-]?)?(?:\d[\s.-]?){7,14}\d/g;
+
+export interface LeadershipCandidate {
+  name: string;
+  role?: string;
+}
+
+export function isRfcValidEmail(value: string): boolean {
+  const cleaned = normalizeEmail(value);
+  if (!cleaned || cleaned.length > 254) return false;
+  if (!STRICT_EMAIL_REGEX.test(cleaned)) return false;
+  if (ASSET_EMAIL_SUFFIX_REGEX.test(cleaned)) return false;
+  const [, domain] = cleaned.split('@');
+  if (!domain || !domain.includes('.') || domain.endsWith('.')) return false;
+  return true;
+}
+
+export function normalizeEmailIfValid(value: string): string {
+  const cleaned = normalizeEmail(value);
+  return isRfcValidEmail(cleaned) ? cleaned : '';
+}
+
+function normalizeLeadershipRole(rawRole: string): { tier: number; label: string } {
+  const clean = normalizeWhitespace(rawRole);
+  if (!clean) return { tier: 99, label: '' };
+  if (/\b(?:ceo|chief\s+executive\s+officer)\b/i.test(clean)) {
+    return { tier: 1, label: 'CEO' };
+  }
+  if (/\b(?:co-?founder|cofounder)\b/i.test(clean)) {
+    return { tier: 2, label: 'Co-Founder' };
+  }
+  if (/\b(?:founder|founding\s+attorney|founding\s+partner)\b/i.test(clean)) {
+    return { tier: 3, label: 'Founder' };
+  }
+  return { tier: 10, label: clean };
+}
+
+/**
+ * Resolves primary contact following leadership priority:
+ * CEO -> Co-Founder -> Founder -> single untitled person -> first listed -> blank.
+ */
+export function selectPrimaryContact(
+  candidates: LeadershipCandidate[]
+): { fullName: string; contactRole: string } {
+  const valid = candidates
+    .map((c) => ({
+      name: normalizeWhitespace(c.name),
+      role: normalizeWhitespace(c.role ?? ''),
+    }))
+    .filter((c) => Boolean(c.name));
+
+  if (valid.length === 0) {
+    return { fullName: '', contactRole: '' };
+  }
+
+  let bestTier = 99;
+  let bestCandidate: { fullName: string; contactRole: string } | null = null;
+
+  for (const candidate of valid) {
+    const parsedRole = normalizeLeadershipRole(candidate.role);
+    if (parsedRole.tier <= 3 && parsedRole.tier < bestTier) {
+      bestTier = parsedRole.tier;
+      bestCandidate = {
+        fullName: candidate.name,
+        contactRole: parsedRole.label,
+      };
+    }
+  }
+
+  if (bestCandidate) {
+    return bestCandidate;
+  }
+
+  if (valid.length === 1) {
+    return {
+      fullName: valid[0].name,
+      contactRole: valid[0].role ? normalizeLeadershipRole(valid[0].role).label : '',
+    };
+  }
+
+  return {
+    fullName: valid[0].name,
+    contactRole: valid[0].role ? normalizeLeadershipRole(valid[0].role).label : '',
+  };
+}
 
 export interface ParsedPhoneResult {
   formatted: string;
@@ -340,9 +428,13 @@ function extractOrgNameFromField(
 interface RawExtractedLead {
   fullName: string;
   companyOrFirm: string;
+  contactRole: string;
   phone: string;
+  practiceAreas: string;
   email: string;
   address: string;
+  website: string;
+  hoursOrNotes: string;
   extractionSource: 'json-ld' | 'semantic-html';
 }
 
@@ -449,6 +541,17 @@ function extractLeadsFromJsonLdObject(
     inheritedOrg?.address ||
     '';
 
+  const rawJobTitle =
+    extractStringField(obj.jobTitle ?? obj.roleName, idMap) ||
+    (Array.isArray(obj.hasOccupation)
+      ? extractStringField(obj.hasOccupation[0], idMap)
+      : extractStringField(obj.hasOccupation, idMap));
+  const rawPracticeAreas = extractListField(obj.knowsAbout ?? obj.serviceType, idMap);
+  const rawWebsite = extractHttpUrlField(obj.url ?? obj.sameAs, idMap);
+  const rawHours = extractOpeningHoursFromJsonLd(
+    obj.openingHours ?? obj.openingHoursSpecification
+  );
+
   const nestedMembers = [obj.employee, obj.employees, obj.member, obj.members, obj.founder].flatMap(
     (entry) => (Array.isArray(entry) ? entry : entry ? [entry] : [])
   );
@@ -458,7 +561,7 @@ function extractLeadsFromJsonLdObject(
       name: rawLegalName || rawName || inheritedOrg?.name || '',
       address,
       phone,
-      email,
+      email: normalizeEmailIfValid(email),
     };
     for (const member of nestedMembers) {
       extractLeadsFromJsonLdObject(member, idMap, referencedOrgIds, out, orgContext);
@@ -473,6 +576,7 @@ function extractLeadsFromJsonLdObject(
 
   let fullName = '';
   let companyOrFirm = '';
+  let contactRole = rawJobTitle ? normalizeLeadershipRole(rawJobTitle).label : '';
 
   if (isPerson || isAttorney) {
     if (isAttorney && !isPerson && FIRM_INDICATOR_REGEX.test(rawName) && !worksFor.name && !rawLegalName) {
@@ -491,18 +595,83 @@ function extractLeadsFromJsonLdObject(
     } else if (rawLegalName && rawName && rawLegalName.toLowerCase() !== rawName.toLowerCase()) {
       fullName = rawName;
     }
+    if (!contactRole && contactPoint) {
+      const cpRole = extractStringField(contactPoint.contactType ?? contactPoint.jobTitle, idMap);
+      if (cpRole) contactRole = normalizeLeadershipRole(cpRole).label;
+    }
   }
 
-  if (fullName || companyOrFirm || phone || email) {
+  const cleanEmail = normalizeEmailIfValid(email);
+
+  if (fullName || companyOrFirm || phone || cleanEmail) {
     out.push({
       fullName,
       companyOrFirm,
+      contactRole,
       phone,
-      email,
+      practiceAreas: rawPracticeAreas,
+      email: cleanEmail,
       address,
+      website: rawWebsite,
+      hoursOrNotes: rawHours,
       extractionSource: 'json-ld',
     });
   }
+}
+
+function extractListField(
+  value: unknown,
+  idMap: Map<string, Record<string, unknown>>
+): string {
+  if (!value) return '';
+  if (typeof value === 'string') return normalizeWhitespace(value);
+  if (Array.isArray(value)) {
+    const items = value
+      .map((item) => extractStringField(item, idMap))
+      .filter(Boolean);
+    return [...new Set(items)].join(', ');
+  }
+  return extractStringField(value, idMap);
+}
+
+function extractHttpUrlField(
+  value: unknown,
+  idMap: Map<string, Record<string, unknown>>
+): string {
+  const resolved = resolveRef(value, idMap);
+  const candidates = Array.isArray(resolved) ? resolved : [resolved];
+  for (const item of candidates) {
+    const str = typeof item === 'string' ? item.trim() : extractStringField(item, idMap);
+    if (/^https?:\/\//i.test(str)) return str;
+  }
+  return '';
+}
+
+function extractOpeningHoursFromJsonLd(rawHours: unknown): string {
+  if (!rawHours) return '';
+  if (typeof rawHours === 'string') return normalizeWhitespace(rawHours);
+  if (Array.isArray(rawHours)) {
+    const parts: string[] = [];
+    for (const item of rawHours) {
+      if (typeof item === 'string') {
+        parts.push(normalizeWhitespace(item));
+      } else if (item && typeof item === 'object') {
+        const obj = item as Record<string, unknown>;
+        const days = Array.isArray(obj.dayOfWeek)
+          ? obj.dayOfWeek.map((d) => String(d).replace(/https?:\/\/schema\.org\//i, '')).join(', ')
+          : typeof obj.dayOfWeek === 'string'
+          ? obj.dayOfWeek.replace(/https?:\/\/schema\.org\//i, '')
+          : '';
+        const opens = typeof obj.opens === 'string' ? obj.opens : '';
+        const closes = typeof obj.closes === 'string' ? obj.closes : '';
+        const span = opens && closes ? `${opens}-${closes}` : '';
+        const line = [days, span].filter(Boolean).join(' ');
+        if (line) parts.push(line);
+      }
+    }
+    return parts.join(' | ');
+  }
+  return '';
 }
 
 function parseJsonLdPass(root: HtmlElementNode): {
@@ -671,10 +840,108 @@ function parseSemanticCard(card: HtmlElementNode): RawExtractedLead | null {
     (telLinks[0] ? extractPhoneFromHref(telLinks[0].attrs['href']) : '') ||
     extractPhoneCandidateFromText(visibleText);
 
-  const emailMatch = EMAIL_TEXT_REGEX.exec(visibleText);
-  const email =
-    (mailLinks[0] ? extractEmailFromHref(mailLinks[0].attrs['href']) : '') ||
-    (emailMatch ? normalizeEmail(emailMatch[0]) : '');
+  let email = '';
+  for (const mLink of mailLinks) {
+    const candidate = normalizeEmailIfValid(extractEmailFromHref(mLink.attrs['href']));
+    if (candidate) {
+      email = candidate;
+      break;
+    }
+  }
+  if (!email) {
+    const emailMatch = EMAIL_TEXT_REGEX.exec(visibleText);
+    if (emailMatch) {
+      email = normalizeEmailIfValid(emailMatch[0]);
+    }
+  }
+
+  // Extract official firm website URL (excluding directory/map/contact-form links)
+  let website = '';
+  const websiteLinks = findElements(
+    card,
+    (el) =>
+      el.tag === 'a' &&
+      typeof el.attrs['href'] === 'string' &&
+      /^https?:\/\//i.test(el.attrs['href'].trim()),
+    { visibleOnly: true }
+  );
+  for (const link of websiteLinks) {
+    const href = link.attrs['href'].trim();
+    const anchorText = getVisibleText(link);
+    const isItemPropUrl = link.attrs['itemprop']?.toLowerCase() === 'url';
+    const looksLikeWebsiteAnchor =
+      isItemPropUrl ||
+      /^(?:visit\s+)?website$/i.test(anchorText) ||
+      /^https?:\/\//i.test(anchorText) ||
+      hasClassToken(link, /(?:^|\b)(?:website|firm-website|url)(?:\b|[-_])/i);
+    if (
+      looksLikeWebsiteAnchor &&
+      !/google\.[^/]+\/maps|maps\.google|facebook\.com|linkedin\.com|twitter\.com|x\.com/i.test(href)
+    ) {
+      website = href;
+      break;
+    }
+  }
+
+  const cardLines = getVisibleLines(card);
+  if (!website) {
+    for (const line of cardLines) {
+      const m = /^website:\s*(https?:\/\/\S+)/i.exec(line);
+      if (m) {
+        website = m[1];
+        break;
+      }
+    }
+  }
+
+  // Extract Hours / Notes
+  let hoursOrNotes = '';
+  const hoursEl = findElements(
+    card,
+    (el) =>
+      el.attrs['itemprop']?.toLowerCase() === 'openinghours' ||
+      hasClassToken(el, /(?:^|\b)(?:hours|opening-hours|office-hours)(?:\b|[-_])/i),
+    { visibleOnly: true, stopAtMatch: true }
+  )[0];
+  if (hoursEl) {
+    hoursOrNotes = getVisibleText(hoursEl).replace(/^hours:\s*/i, '');
+  } else {
+    for (const line of cardLines) {
+      const m = /^hours:\s*(.+)$/i.exec(line);
+      if (m) {
+        hoursOrNotes = normalizeWhitespace(m[1]);
+        break;
+      }
+    }
+  }
+
+  // Extract Practice Areas / What They Do
+  let practiceAreas = '';
+  const practiceEl = findElements(
+    card,
+    (el) =>
+      el.attrs['itemprop']?.toLowerCase() === 'knowsabout' ||
+      hasClassToken(
+        el,
+        /(?:^|\b)(?:practice-areas?|areas-of-practice|specialties|services|category|practice-focus)(?:\b|[-_])/i
+      ),
+    { visibleOnly: true, stopAtMatch: true }
+  )[0];
+  if (practiceEl) {
+    practiceAreas = getVisibleLines(practiceEl)
+      .filter((l) => !/^areas?\s+of\s+practice$/i.test(l))
+      .join(', ');
+  } else {
+    for (const line of cardLines) {
+      if (
+        /\b(?:lawyers?|attorneys?|solicitors|abogados)\s+serving\b/i.test(line) &&
+        line.length <= 120
+      ) {
+        practiceAreas = line;
+        break;
+      }
+    }
+  }
 
   const addressEls = findElements(
     card,
@@ -721,6 +988,56 @@ function parseSemanticCard(card: HtmlElementNode): RawExtractedLead | null {
   let fullName = itemNameEl ? getVisibleText(itemNameEl) : '';
   let companyOrFirm = itemFirmEl ? getVisibleText(itemFirmEl) : '';
 
+  // Extract leadership role / title if present
+  const itemRoleEl = findElements(
+    card,
+    (el) =>
+      el.attrs['itemprop']?.toLowerCase() === 'jobtitle' ||
+      hasClassToken(el, /(?:^|\b)(?:role|job-title|title|position|designation)(?:\b|[-_])/i),
+    { visibleOnly: true, stopAtMatch: true }
+  )[0];
+  let contactRole = itemRoleEl ? normalizeLeadershipRole(getVisibleText(itemRoleEl)).label : '';
+
+  const leadershipCandidates: LeadershipCandidate[] = [];
+  const memberBlocks = findElements(
+    card,
+    (el) =>
+      el !== card &&
+      hasClassToken(el, /(?:^|\b)(?:attorney-card|team-member|leader|founder|executive)(?:\b|[-_])/i),
+    { visibleOnly: true, stopAtMatch: true }
+  );
+  for (const block of memberBlocks) {
+    const memberLines = getVisibleLines(block).filter(
+      (l) => !CTA_NOISE_REGEX.test(l) && l.length >= 2 && l.length <= 80
+    );
+    if (memberLines.length > 0) {
+      const roleLine = memberLines.find((l) =>
+        /\b(?:ceo|chief\s+executive\s+officer|co-?founder|founder|founding\s+(?:attorney|partner)|partner|attorney)\b/i.test(
+          l
+        )
+      );
+      const nameLine = memberLines.find((l) => l !== roleLine) ?? memberLines[0];
+      if (nameLine) {
+        leadershipCandidates.push({ name: nameLine, role: roleLine ?? '' });
+      }
+    }
+  }
+
+  // Also detect leadership prose (e.g. "Founding attorney Lisa R. Kane" or "CEO John Doe")
+  const proseLeaderRegex =
+    /\b([Cc][Ee][Oo]|[Cc]hief\s+[Ee]xecutive\s+[Oo]fficer|[Cc]o-?[Ff]ounder|[Ff]ounding\s+[Aa]ttorney|[Ff]ounding\s+[Pp]artner|[Ff]ounder)\s+([A-Z][a-zA-Z.'-]+(?:\s+[A-Z]\.?)?\s+[A-Z][a-zA-Z.'-]+)/g;
+  let proseMatch = proseLeaderRegex.exec(visibleText);
+  while (proseMatch !== null) {
+    leadershipCandidates.push({ role: proseMatch[1], name: proseMatch[2] });
+    proseMatch = proseLeaderRegex.exec(visibleText);
+  }
+
+  if (leadershipCandidates.length > 0) {
+    const primary = selectPrimaryContact(leadershipCandidates);
+    if (primary.fullName) fullName = primary.fullName;
+    if (primary.contactRole) contactRole = primary.contactRole;
+  }
+
   if (!fullName || !companyOrFirm) {
     const headings = findElements(
       card,
@@ -735,13 +1052,16 @@ function parseSemanticCard(card: HtmlElementNode): RawExtractedLead | null {
       .map((el) => getVisibleText(el))
       .filter((t) => t && !CTA_NOISE_REGEX.test(t) && !EMAIL_TEXT_REGEX.test(t));
 
-    const lines = getVisibleLines(card).filter(
+    const lines = cardLines.filter(
       (line) =>
         line.length >= 2 &&
-        line.length <= 120 &&
+        line.length <= 80 &&
+        !(/[.!?]$/.test(line) && line.split(/\s+/).length > 5) &&
         !CTA_NOISE_REGEX.test(line) &&
         !EMAIL_TEXT_REGEX.test(line) &&
+        !/^(?:website|hours):/i.test(line) &&
         line !== phone &&
+        line !== practiceAreas &&
         (!address || !address.includes(line)) &&
         !looksLikeAddressLine(line) &&
         extractPhoneCandidateFromText(line) !== line
@@ -750,6 +1070,15 @@ function parseSemanticCard(card: HtmlElementNode): RawExtractedLead | null {
     const candidateLines = [...new Set([...headings, ...lines])];
 
     for (const candidate of candidateLines) {
+      if (
+        !contactRole &&
+        /^(?:ceo|chief\s+executive\s+officer|co-?founder|founder|founding\s+(?:attorney|partner))$/i.test(
+          candidate
+        )
+      ) {
+        contactRole = normalizeLeadershipRole(candidate).label;
+        continue;
+      }
       if (!companyOrFirm && FIRM_INDICATOR_REGEX.test(candidate)) {
         if (candidate !== fullName) {
           companyOrFirm = candidate;
@@ -780,9 +1109,13 @@ function parseSemanticCard(card: HtmlElementNode): RawExtractedLead | null {
   return {
     fullName: normalizeWhitespace(fullName),
     companyOrFirm: normalizeWhitespace(companyOrFirm),
+    contactRole: normalizeWhitespace(contactRole),
     phone: normalizeWhitespace(phone),
+    practiceAreas: normalizeWhitespace(practiceAreas),
     email,
     address: normalizeWhitespace(address),
+    website,
+    hoursOrNotes: normalizeWhitespace(hoursOrNotes),
     extractionSource: 'semantic-html',
   };
 }
@@ -857,14 +1190,73 @@ function getRawMatchKeys(lead: RawExtractedLead, localeHint: LeadLocale): string
 function enrichRawLead(target: RawExtractedLead, source: RawExtractedLead): void {
   if (!target.fullName && source.fullName) target.fullName = source.fullName;
   if (!target.companyOrFirm && source.companyOrFirm) target.companyOrFirm = source.companyOrFirm;
+  if (!target.contactRole && source.contactRole) target.contactRole = source.contactRole;
   if (!target.phone && source.phone) target.phone = source.phone;
+  if (!target.practiceAreas && source.practiceAreas) target.practiceAreas = source.practiceAreas;
   if (!target.email && source.email) target.email = source.email;
   if (!target.address && source.address) target.address = source.address;
+  if (!target.website && source.website) target.website = source.website;
+  if (!target.hoursOrNotes && source.hoursOrNotes) target.hoursOrNotes = source.hoursOrNotes;
+}
+
+export function detectDirectoryListingSummary(
+  html: string,
+  extractedLeadCount?: number
+): ListingCountSummary {
+  const root = parseHtmlDocument(html);
+  const text = getVisibleText(root);
+  const actualCount =
+    extractedLeadCount !== undefined
+      ? extractedLeadCount
+      : parseDirectoryHtml(html).leads.length;
+
+  const rangeMatch =
+    /\b(?:results?|showing)\s+(\d+)\s*(?:to|-|–)\s*(\d+)\s+of\s+([\d,]+)\b/i.exec(text);
+  if (rangeMatch) {
+    const start = Number.parseInt(rangeMatch[1], 10);
+    const end = Number.parseInt(rangeMatch[2], 10);
+    const total = Number.parseInt(rangeMatch[3].replace(/,/g, ''), 10);
+    const spanCount = Number.isFinite(start) && Number.isFinite(end) && end >= start ? end - start + 1 : actualCount;
+    return {
+      currentPageCount: actualCount > 0 ? actualCount : spanCount,
+      totalDirectoryCount: Number.isFinite(total) ? total : null,
+      rangeLabel: rangeMatch[0],
+    };
+  }
+
+  const totalMatch =
+    /\b([\d,]+)\s+(?:results?|listings?|attorneys?|lawyers?|firms?|businesses?)\s+(?:found|available|total)\b/i.exec(
+      text
+    );
+  if (totalMatch) {
+    const total = Number.parseInt(totalMatch[1].replace(/,/g, ''), 10);
+    return {
+      currentPageCount: actualCount,
+      totalDirectoryCount: Number.isFinite(total) ? total : null,
+      rangeLabel: totalMatch[0],
+    };
+  }
+
+  return {
+    currentPageCount: actualCount,
+    totalDirectoryCount: actualCount > 0 ? actualCount : null,
+  };
 }
 
 export const DEFAULT_EXTRACTION_CONFIG: ExtractionConfig = {
   maxLeads: null,
-  selectedFields: ['fullName', 'companyOrFirm', 'phone', 'email', 'address', 'sourceUrl'],
+  selectedFields: [
+    'companyOrFirm',
+    'contactRole',
+    'fullName',
+    'phone',
+    'practiceAreas',
+    'email',
+    'address',
+    'website',
+    'hoursOrNotes',
+    'sourceUrl',
+  ],
   requiredFields: [],
   skipIncompleteRows: false,
 };
@@ -969,9 +1361,13 @@ export function parseDirectoryHtml(
       id: `dir-lead-${index + 1}`,
       fullName: raw.fullName,
       companyOrFirm: raw.companyOrFirm,
+      contactRole: raw.contactRole,
       phone: phoneParsed.formatted,
-      email: normalizeEmail(raw.email),
+      practiceAreas: raw.practiceAreas,
+      email: normalizeEmailIfValid(raw.email),
       address: normalizeWhitespace(raw.address),
+      website: raw.website,
+      hoursOrNotes: raw.hoursOrNotes,
       locale: resolvedLocale,
       sourceUrl,
       isDuplicate: false,

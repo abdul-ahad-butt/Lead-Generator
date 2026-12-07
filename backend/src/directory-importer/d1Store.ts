@@ -1,14 +1,19 @@
 export type DirectoryImporterBindings = {
   'lead-gen-db': D1Database
+  GOOGLE_PLACES_API_KEY?: string
 }
 
 export interface DirectoryLeadInput {
   id?: string
   fullName?: string
   companyOrFirm?: string
+  contactRole?: string
   phone?: string
+  practiceAreas?: string
   email?: string
   address?: string
+  website?: string
+  hoursOrNotes?: string
   locale?: string
   sourceUrl?: string
 }
@@ -19,9 +24,13 @@ export interface SavedDirectoryLead {
   dedupeKey: string
   fullName: string
   companyOrFirm: string
+  contactRole: string
   phone: string
+  practiceAreas: string
   email: string
   address: string
+  website: string
+  hoursOrNotes: string
   locale: string
   sourceUrl: string
   createdAt: string
@@ -100,39 +109,89 @@ export async function listSavedLeads(
   limit: number = 100
 ): Promise<SavedDirectoryLead[]> {
   const safeLimit = Math.max(1, Math.min(500, Math.floor(limit) || 100))
-  const result = await db
-    .prepare(
-      `SELECT id, dedupe_key, full_name, company_or_firm, phone, email, address, locale, source_url, created_at
-       FROM directory_leads
-       ORDER BY datetime(created_at) DESC, rowid DESC
-       LIMIT ?`
-    )
-    .bind(safeLimit)
-    .all<{
-      id: string
-      dedupe_key: string
-      full_name: string
-      company_or_firm: string | null
-      phone: string | null
-      email: string | null
-      address: string | null
-      locale: string | null
-      source_url: string | null
-      created_at: string
-    }>()
 
-  return (result.results ?? []).map((row) => ({
-    id: row.id,
-    dedupeKey: row.dedupe_key,
-    fullName: row.full_name,
-    companyOrFirm: row.company_or_firm ?? '',
-    phone: row.phone ?? '',
-    email: row.email ?? '',
-    address: row.address ?? '',
-    locale: row.locale ?? 'auto',
-    sourceUrl: row.source_url ?? '',
-    createdAt: row.created_at,
-  }))
+  try {
+    const result = await db
+      .prepare(
+        `SELECT id, dedupe_key, full_name, company_or_firm, contact_role, phone, practice_areas, email, address, website, hours_or_notes, locale, source_url, created_at
+         FROM directory_leads
+         ORDER BY datetime(created_at) DESC, rowid DESC
+         LIMIT ?`
+      )
+      .bind(safeLimit)
+      .all<{
+        id: string
+        dedupe_key: string
+        full_name: string
+        company_or_firm: string | null
+        contact_role: string | null
+        phone: string | null
+        practice_areas: string | null
+        email: string | null
+        address: string | null
+        website: string | null
+        hours_or_notes: string | null
+        locale: string | null
+        source_url: string | null
+        created_at: string
+      }>()
+
+    return (result.results ?? []).map((row) => ({
+      id: row.id,
+      dedupeKey: row.dedupe_key,
+      fullName: row.full_name,
+      companyOrFirm: row.company_or_firm ?? '',
+      contactRole: row.contact_role ?? '',
+      phone: row.phone ?? '',
+      practiceAreas: row.practice_areas ?? '',
+      email: row.email ?? '',
+      address: row.address ?? '',
+      website: row.website ?? '',
+      hoursOrNotes: row.hours_or_notes ?? '',
+      locale: row.locale ?? 'auto',
+      sourceUrl: row.source_url ?? '',
+      createdAt: row.created_at,
+    }))
+  } catch {
+    // Fallback if 0002_expanded_lead_columns.sql has not been applied yet
+    const result = await db
+      .prepare(
+        `SELECT id, dedupe_key, full_name, company_or_firm, phone, email, address, locale, source_url, created_at
+         FROM directory_leads
+         ORDER BY datetime(created_at) DESC, rowid DESC
+         LIMIT ?`
+      )
+      .bind(safeLimit)
+      .all<{
+        id: string
+        dedupe_key: string
+        full_name: string
+        company_or_firm: string | null
+        phone: string | null
+        email: string | null
+        address: string | null
+        locale: string | null
+        source_url: string | null
+        created_at: string
+      }>()
+
+    return (result.results ?? []).map((row) => ({
+      id: row.id,
+      dedupeKey: row.dedupe_key,
+      fullName: row.full_name,
+      companyOrFirm: row.company_or_firm ?? '',
+      contactRole: '',
+      phone: row.phone ?? '',
+      practiceAreas: '',
+      email: row.email ?? '',
+      address: row.address ?? '',
+      website: '',
+      hoursOrNotes: '',
+      locale: row.locale ?? 'auto',
+      sourceUrl: row.source_url ?? '',
+      createdAt: row.created_at,
+    }))
+  }
 }
 
 export async function saveDirectoryLeads(
@@ -143,9 +202,13 @@ export async function saveDirectoryLeads(
     .map((lead) => {
       const fullName = cleanText(lead.fullName)
       const companyOrFirm = cleanText(lead.companyOrFirm)
+      const contactRole = cleanText(lead.contactRole)
       const phone = cleanText(lead.phone)
+      const practiceAreas = cleanText(lead.practiceAreas)
       const email = cleanEmail(lead.email)
       const address = cleanText(lead.address)
+      const website = cleanText(lead.website)
+      const hoursOrNotes = cleanText(lead.hoursOrNotes)
       const locale = cleanText(lead.locale) || 'auto'
       const sourceUrl = cleanText(lead.sourceUrl)
 
@@ -168,9 +231,13 @@ export async function saveDirectoryLeads(
         dedupeKey,
         fullName,
         companyOrFirm,
+        contactRole,
         phone,
+        practiceAreas,
         email,
         address,
+        website,
+        hoursOrNotes,
         locale,
         sourceUrl,
       }
@@ -181,27 +248,54 @@ export async function saveDirectoryLeads(
     return { savedCount: 0, skippedCount: 0, savedLeads: [] }
   }
 
-  const stmt = db.prepare(
-    `INSERT OR IGNORE INTO directory_leads (
-       id, dedupe_key, full_name, company_or_firm, phone, email, address, locale, source_url
-     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
-  )
-
-  const batchResults = await db.batch(
-    normalized.map((row) =>
-      stmt.bind(
-        row.id,
-        row.dedupeKey,
-        row.fullName,
-        row.companyOrFirm,
-        row.phone,
-        row.email,
-        row.address,
-        row.locale,
-        row.sourceUrl
+  let batchResults: D1Result<unknown>[]
+  try {
+    const stmt = db.prepare(
+      `INSERT OR IGNORE INTO directory_leads (
+         id, dedupe_key, full_name, company_or_firm, contact_role, phone, practice_areas, email, address, website, hours_or_notes, locale, source_url
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    )
+    batchResults = await db.batch(
+      normalized.map((row) =>
+        stmt.bind(
+          row.id,
+          row.dedupeKey,
+          row.fullName,
+          row.companyOrFirm,
+          row.contactRole,
+          row.phone,
+          row.practiceAreas,
+          row.email,
+          row.address,
+          row.website,
+          row.hoursOrNotes,
+          row.locale,
+          row.sourceUrl
+        )
       )
     )
-  )
+  } catch {
+    const fallbackStmt = db.prepare(
+      `INSERT OR IGNORE INTO directory_leads (
+         id, dedupe_key, full_name, company_or_firm, phone, email, address, locale, source_url
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    )
+    batchResults = await db.batch(
+      normalized.map((row) =>
+        fallbackStmt.bind(
+          row.id,
+          row.dedupeKey,
+          row.fullName,
+          row.companyOrFirm,
+          row.phone,
+          row.email,
+          row.address,
+          row.locale,
+          row.sourceUrl
+        )
+      )
+    )
+  }
 
   let savedCount = 0
   const savedLeads: SavedDirectoryLead[] = []
@@ -218,9 +312,13 @@ export async function saveDirectoryLeads(
         dedupeKey: item.dedupeKey,
         fullName: item.fullName,
         companyOrFirm: item.companyOrFirm,
+        contactRole: item.contactRole,
         phone: item.phone,
+        practiceAreas: item.practiceAreas,
         email: item.email,
         address: item.address,
+        website: item.website,
+        hoursOrNotes: item.hoursOrNotes,
         locale: item.locale,
         sourceUrl: item.sourceUrl,
         createdAt: nowIso,
