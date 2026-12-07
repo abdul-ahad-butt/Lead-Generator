@@ -57,6 +57,49 @@ function directoryImporterDevProxy(): Plugin {
         res.end(JSON.stringify(result))
       })
     })
+
+    // Forward D1 persistence & health routes in local dev to Wrangler (`127.0.0.1:8787`)
+    middlewares.use('/api/directory-importer', async (req, res, next) => {
+      const reqUrl = req.url ?? ''
+      if (
+        !reqUrl.startsWith('/leads') &&
+        !reqUrl.startsWith('/health')
+      ) {
+        next()
+        return
+      }
+
+      const chunks: Buffer[] = []
+      req.on('data', (chunk: Buffer) => chunks.push(chunk))
+      req.on('end', async () => {
+        res.setHeader('Content-Type', 'application/json')
+        try {
+          const target = `http://127.0.0.1:8787/api/directory-importer${reqUrl}`
+          const method = req.method ?? 'GET'
+          const bodyBuffer =
+            method === 'GET' || method === 'HEAD' ? undefined : Buffer.concat(chunks)
+          const upstream = await fetch(target, {
+            method,
+            headers: {
+              'Content-Type': 'application/json',
+              Accept: 'application/json',
+            },
+            body: bodyBuffer,
+          })
+          res.statusCode = upstream.status
+          res.end(await upstream.text())
+        } catch {
+          res.statusCode = 503
+          res.end(
+            JSON.stringify({
+              ok: false,
+              error:
+                'Local Wrangler dev server is not running on http://127.0.0.1:8787. Start backend with `npm run dev` in backend/ or set VITE_API_BASE_URL.',
+            })
+          )
+        }
+      })
+    })
   }
 
   return {

@@ -2,7 +2,14 @@
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "backend",
   "main": "src/index.ts",
-  "compatibility_date": "2026-08-06"
+  "compatibility_date": "2026-08-06",
+  "d1_databases": [
+    {
+      "binding": "lead-gen-db",
+      "database_name": "lead-gen-db",
+      "database_id": "d9950a63-e35b-44aa-955f-c439a25aef5c"
+    }
+  ]
   // "compatibility_flags": [
   //   "nodejs_compat"
   // ],

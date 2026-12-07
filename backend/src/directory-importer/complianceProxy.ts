@@ -1,4 +1,14 @@
 import { Hono } from 'hono'
+import {
+  checkD1Health,
+  deleteSavedLead,
+  getHostCompliance,
+  listSavedLeads,
+  saveDirectoryLeads,
+  upsertHostCompliance,
+  type DirectoryImporterBindings,
+  type DirectoryLeadInput,
+} from './d1Store'
 
 const IMPORTER_USER_AGENT = 'LeadGenerator-Importer/1.0'
 const MIN_POLITE_DELAY_MS = 2000
@@ -225,19 +235,54 @@ function parseRetryAfterMs(headerVal: string | null): number | null {
   return Number.isFinite(dateMs) ? Math.max(0, dateMs - Date.now()) : null
 }
 
-async function politeWait(host: string, delayMs: number): Promise<void> {
-  const last = lastRequestByHost.get(host)
-  if (last !== undefined) {
+async function politeWait(
+  db: D1Database | undefined,
+  origin: string,
+  host: string,
+  delayMs: number
+): Promise<void> {
+  let dbLastRequest = 0
+  if (db) {
+    try {
+      const row = await getHostCompliance(db, origin)
+      if (row?.lastRequestAt) dbLastRequest = row.lastRequestAt
+    } catch {
+      // Fallback to in-memory tracker if D1 is unavailable
+    }
+  }
+
+  const memLast = lastRequestByHost.get(host) ?? 0
+  const last = Math.max(memLast, dbLastRequest)
+  if (last > 0) {
     const remaining = delayMs - (Date.now() - last)
     if (remaining > 0) await sleep(remaining)
   }
-  lastRequestByHost.set(host, Date.now())
+
+  const now = Date.now()
+  lastRequestByHost.set(host, now)
+  if (db) {
+    try {
+      await upsertHostCompliance(db, {
+        origin,
+        lastRequestAt: now,
+        crawlDelayMs: delayMs,
+      })
+    } catch {
+      // Safe fallback to in-memory cache
+    }
+  }
 }
 
-async function fetchWithBackoff(url: string, host: string, delayMs: number) {
+async function fetchWithBackoff(
+  db: D1Database | undefined,
+  origin: string,
+  url: string,
+  host: string,
+  delayMs: number
+) {
   const warnings: string[] = []
   for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
-    await politeWait(host, delayMs)
+    await politeWait(db, origin, host, delayMs)
     const response = await fetch(url, {
       method: 'GET',
       redirect: 'manual',
@@ -261,7 +306,63 @@ async function fetchWithBackoff(url: string, host: string, delayMs: number) {
   return { warnings, error: 'Retry attempts exhausted.' }
 }
 
-export const directoryImporterRoutes = new Hono()
+export const directoryImporterRoutes = new Hono<{ Bindings: DirectoryImporterBindings }>()
+
+directoryImporterRoutes.get('/health', async (c) => {
+  const db = c.env?.['lead-gen-db']
+  const d1Connected = db ? await checkD1Health(db) : false
+  return c.json({ ok: true, d1Connected })
+})
+
+directoryImporterRoutes.get('/leads', async (c) => {
+  const db = c.env?.['lead-gen-db']
+  if (!db) {
+    return c.json(
+      { ok: false, error: 'D1 database binding "lead-gen-db" is not available.', leads: [] },
+      503
+    )
+  }
+  const rawLimit = Number(c.req.query('limit') ?? '100')
+  const leads = await listSavedLeads(db, rawLimit)
+  return c.json({ ok: true, leads })
+})
+
+directoryImporterRoutes.post('/leads/save', async (c) => {
+  const db = c.env?.['lead-gen-db']
+  if (!db) {
+    return c.json(
+      { ok: false, error: 'D1 database binding "lead-gen-db" is not available.' },
+      503
+    )
+  }
+
+  let body: { leads?: DirectoryLeadInput[] }
+  try {
+    body = await c.req.json<{ leads?: DirectoryLeadInput[] }>()
+  } catch {
+    return c.json({ ok: false, error: 'Invalid JSON request body.' }, 400)
+  }
+
+  if (!Array.isArray(body?.leads)) {
+    return c.json({ ok: false, error: 'Request body must include a "leads" array.' }, 400)
+  }
+
+  const result = await saveDirectoryLeads(db, body.leads)
+  return c.json({ ok: true, ...result })
+})
+
+directoryImporterRoutes.delete('/leads/:id', async (c) => {
+  const db = c.env?.['lead-gen-db']
+  if (!db) {
+    return c.json(
+      { ok: false, error: 'D1 database binding "lead-gen-db" is not available.' },
+      503
+    )
+  }
+  const id = c.req.param('id')
+  const result = await deleteSavedLead(db, id)
+  return c.json({ ok: true, ...result })
+})
 
 directoryImporterRoutes.post('/fetch', async (c) => {
   let body: { url?: string }
@@ -303,6 +404,7 @@ directoryImporterRoutes.post('/fetch', async (c) => {
     )
   }
 
+  const db = c.env?.['lead-gen-db']
   let currentUrl = validation.url
   const warnings: string[] = []
 
@@ -313,7 +415,37 @@ directoryImporterRoutes.post('/fetch', async (c) => {
 
     let cached = robotsCache.get(origin)
     if (!cached || Date.now() - cached.fetchedAt >= ROBOTS_TTL_MS) {
-      const robotsRes = await fetchWithBackoff(`${origin}/robots.txt`, host, MIN_POLITE_DELAY_MS)
+      if (db) {
+        try {
+          const dbRow = await getHostCompliance(db, origin)
+          if (
+            dbRow &&
+            dbRow.robotsTxt !== null &&
+            dbRow.robotsFetchedAt !== null &&
+            Date.now() - dbRow.robotsFetchedAt < ROBOTS_TTL_MS
+          ) {
+            cached = {
+              fetchedAt: dbRow.robotsFetchedAt,
+              status: dbRow.robotsTxt === '' ? 404 : 200,
+              groups: dbRow.robotsTxt ? parseRobotsTxt(dbRow.robotsTxt) : [],
+              allowAllOnUnavailable: true,
+            }
+            robotsCache.set(origin, cached)
+          }
+        } catch {
+          // Safe fallback to live fetch / in-memory cache
+        }
+      }
+    }
+
+    if (!cached || Date.now() - cached.fetchedAt >= ROBOTS_TTL_MS) {
+      const robotsRes = await fetchWithBackoff(
+        db,
+        origin,
+        `${origin}/robots.txt`,
+        host,
+        MIN_POLITE_DELAY_MS
+      )
       warnings.push(...robotsRes.warnings)
 
       if (robotsRes.error || !robotsRes.response) {
@@ -343,22 +475,51 @@ directoryImporterRoutes.post('/fetch', async (c) => {
         }
         robotsCache.set(origin, cached)
       } else if (robotsRes.response.status >= 400) {
+        const fetchedAt = Date.now()
         cached = {
-          fetchedAt: Date.now(),
+          fetchedAt,
           status: robotsRes.response.status,
           groups: [],
           allowAllOnUnavailable: true,
         }
         robotsCache.set(origin, cached)
+        if (db) {
+          try {
+            await upsertHostCompliance(db, {
+              origin,
+              robotsTxt: '',
+              robotsFetchedAt: fetchedAt,
+              crawlDelayMs: MIN_POLITE_DELAY_MS,
+            })
+          } catch {
+            // Safe fallback
+          }
+        }
       } else {
         const text = await robotsRes.response.text()
+        const fetchedAt = Date.now()
+        const groups = parseRobotsTxt(text)
+        const preEval = evaluateRobots(groups, pathAndQuery)
+        const effectiveCrawlDelay = Math.max(MIN_POLITE_DELAY_MS, preEval.crawlDelayMs ?? 0)
         cached = {
-          fetchedAt: Date.now(),
+          fetchedAt,
           status: robotsRes.response.status,
-          groups: parseRobotsTxt(text),
+          groups,
           allowAllOnUnavailable: true,
         }
         robotsCache.set(origin, cached)
+        if (db) {
+          try {
+            await upsertHostCompliance(db, {
+              origin,
+              robotsTxt: text,
+              robotsFetchedAt: fetchedAt,
+              crawlDelayMs: effectiveCrawlDelay,
+            })
+          } catch {
+            // Safe fallback
+          }
+        }
       }
     }
 
@@ -398,7 +559,13 @@ directoryImporterRoutes.post('/fetch', async (c) => {
       )
     }
 
-    const pageRes = await fetchWithBackoff(currentUrl.toString(), host, effectiveDelay)
+    const pageRes = await fetchWithBackoff(
+      db,
+      origin,
+      currentUrl.toString(),
+      host,
+      effectiveDelay
+    )
     warnings.push(...pageRes.warnings)
     if (pageRes.error || !pageRes.response) {
       return c.json(

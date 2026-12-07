@@ -8,12 +8,16 @@ import * as XLSX from 'xlsx';
 import {
   ComplianceFetcher,
   IMPORTER_USER_AGENT,
+  deleteSavedDirectoryLead,
   evaluateRobotsPolicy,
   fetchDirectoryViaProxy,
+  fetchSavedDirectoryLeads,
   parseRetryAfterMs,
   parseRobotsTxt,
+  saveDirectoryLeadsToDb,
   validateTargetUrl,
 } from '../src/directory-importer/complianceFetcher.ts';
+import { getDirectoryApiBaseUrl } from '../src/directory-importer/apiConfig.ts';
 import {
   formatPhoneForLocale,
   parseDirectoryHtml,
@@ -485,5 +489,94 @@ describe('Compliant Directory Lead Importer', () => {
     assert.equal(okRes.ok, true);
     assert.equal(okRes.robotsAllowed, true);
     assert.ok(okRes.html.includes('Elena Vance'));
+  });
+
+  it('resolves production worker API base URL and exercises D1 save/load/delete client wrappers', async () => {
+    assert.equal(
+      getDirectoryApiBaseUrl(),
+      'https://lead-generator.abdulahadbutt420.workers.dev'
+    );
+
+    const parsed = parseDirectoryHtml(SAMPLE_HTML, {
+      locale: 'auto',
+      sourceUrl: 'https://directory.example.org/fixture',
+    });
+
+    const saveRes = await saveDirectoryLeadsToDb(parsed.leads, {
+      baseUrl: 'https://lead-generator.abdulahadbutt420.workers.dev',
+      fetchImpl: async (input, init) => {
+        assert.equal(
+          input,
+          'https://lead-generator.abdulahadbutt420.workers.dev/api/directory-importer/leads/save'
+        );
+        assert.equal(init?.method, 'POST');
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            savedCount: 4,
+            skippedCount: 0,
+            savedLeads: parsed.leads.map((l, idx) => ({
+              id: `uuid-${idx + 1}`,
+              originalId: l.id,
+              dedupeKey: `k-${idx + 1}`,
+            })),
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        );
+      },
+    });
+    assert.equal(saveRes.ok, true);
+    assert.equal(saveRes.savedCount, 4);
+    assert.equal(saveRes.savedLeads?.[0].id, 'uuid-1');
+
+    const loadRes = await fetchSavedDirectoryLeads({
+      baseUrl: 'https://lead-generator.abdulahadbutt420.workers.dev',
+      fetchImpl: async (input) => {
+        assert.equal(
+          input,
+          'https://lead-generator.abdulahadbutt420.workers.dev/api/directory-importer/leads'
+        );
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            leads: [
+              {
+                id: 'uuid-1',
+                fullName: 'Elena Vance',
+                companyOrFirm: 'Summit Peak Counsel LLP',
+                phone: '+1 (303) 555-0142',
+                email: 'elena.vance@summitpeaklaw.com',
+                address: '1700 Lincoln St Suite 2200, Denver, CO 80203, US',
+                locale: 'US',
+                sourceUrl: 'https://directory.example.org/fixture',
+                createdAt: '2026-12-07T15:00:00Z',
+              },
+            ],
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        );
+      },
+    });
+    assert.equal(loadRes.ok, true);
+    assert.equal(loadRes.leads.length, 1);
+    assert.equal(loadRes.leads[0].persistedInD1, true);
+    assert.equal(loadRes.leads[0].fullName, 'Elena Vance');
+
+    const delRes = await deleteSavedDirectoryLead('uuid-1', {
+      baseUrl: 'https://lead-generator.abdulahadbutt420.workers.dev',
+      fetchImpl: async (input, init) => {
+        assert.equal(
+          input,
+          'https://lead-generator.abdulahadbutt420.workers.dev/api/directory-importer/leads/uuid-1'
+        );
+        assert.equal(init?.method, 'DELETE');
+        return new Response(JSON.stringify({ ok: true, deleted: true }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      },
+    });
+    assert.equal(delRes.ok, true);
+    assert.equal(delRes.deleted, true);
   });
 });

@@ -1,4 +1,5 @@
-import type { CompliantFetchResult, FetchStatusEvent } from './types.ts';
+import type { CompliantFetchResult, DirectoryLead, FetchStatusEvent, ResolvedLocale } from './types.ts';
+import { getDirectoryApiBaseUrl } from './apiConfig.ts';
 
 export const IMPORTER_USER_AGENT = 'LeadGenerator-Importer/1.0';
 export const MIN_POLITE_DELAY_MS = 2000;
@@ -983,23 +984,207 @@ export const sharedComplianceFetcher = new ComplianceFetcher();
 
 export function resolveProxyEndpoint(explicitEndpoint?: string): string {
   if (explicitEndpoint) return explicitEndpoint;
+  return `${getDirectoryApiBaseUrl()}/api/directory-importer/fetch`;
+}
 
-  const rawEnvUrl =
-    typeof import.meta !== 'undefined'
-      ? (import.meta as { env?: Record<string, string | undefined> }).env?.VITE_API_URL
-      : undefined;
-  const envUrl = typeof rawEnvUrl === 'string' ? rawEnvUrl.replace(/\/$/, '') : '';
+function normalizePersistedLocale(raw: unknown): ResolvedLocale {
+  if (raw === 'UK' || raw === 'ES' || raw === 'US') return raw;
+  return 'US';
+}
 
-  if (envUrl) {
-    return `${envUrl}/api/directory-importer/fetch`;
+export async function fetchSavedDirectoryLeads(
+  options: { baseUrl?: string; fetchImpl?: typeof fetch; limit?: number } = {}
+): Promise<{ ok: boolean; leads: DirectoryLead[]; error?: string }> {
+  const baseUrl = (options.baseUrl ?? getDirectoryApiBaseUrl()).replace(/\/+$/, '');
+  const fetcher = options.fetchImpl ?? fetch;
+  const limitParam = options.limit ? `?limit=${encodeURIComponent(String(options.limit))}` : '';
+
+  try {
+    const response = await fetcher(`${baseUrl}/api/directory-importer/leads${limitParam}`, {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+    });
+
+    const contentType = response.headers.get('content-type') ?? '';
+    if (!contentType.includes('application/json')) {
+      return {
+        ok: false,
+        leads: [],
+        error: `Saved leads endpoint returned non-JSON response (HTTP ${response.status}).`,
+      };
+    }
+
+    const payload = (await response.json()) as {
+      ok?: boolean;
+      error?: string;
+      leads?: Array<{
+        id: string;
+        fullName?: string;
+        companyOrFirm?: string;
+        phone?: string;
+        email?: string;
+        address?: string;
+        locale?: string;
+        sourceUrl?: string;
+        createdAt?: string;
+      }>;
+    };
+
+    if (!response.ok || !payload.ok) {
+      return {
+        ok: false,
+        leads: [],
+        error: payload.error ?? `Failed to load saved leads (HTTP ${response.status}).`,
+      };
+    }
+
+    const leads: DirectoryLead[] = (payload.leads ?? []).map((row) => {
+      const fullName = row.fullName ?? '';
+      const companyOrFirm = row.companyOrFirm ?? '';
+      const phone = row.phone ?? '';
+      const email = row.email ?? '';
+      return {
+        id: row.id,
+        fullName,
+        companyOrFirm,
+        phone,
+        email,
+        address: row.address ?? '',
+        locale: normalizePersistedLocale(row.locale),
+        sourceUrl: row.sourceUrl ?? 'd1-saved-lead',
+        isDuplicate: false,
+        isValid: Boolean((fullName || companyOrFirm) && (phone || email)),
+        persistedInD1: true,
+        createdAt: row.createdAt,
+      };
+    });
+
+    return { ok: true, leads };
+  } catch (err) {
+    return {
+      ok: false,
+      leads: [],
+      error: `Unable to reach D1 saved leads endpoint: ${err instanceof Error ? err.message : 'Network error'}`,
+    };
   }
+}
 
-  const globalLoc = (globalThis as { location?: { hostname?: string } }).location;
-  if (globalLoc?.hostname === 'localhost' || globalLoc?.hostname === '127.0.0.1') {
-    return '/api/directory-importer/fetch';
+export async function saveDirectoryLeadsToDb(
+  leads: DirectoryLead[],
+  options: { baseUrl?: string; fetchImpl?: typeof fetch } = {}
+): Promise<{
+  ok: boolean;
+  savedCount: number;
+  skippedCount: number;
+  savedLeads?: Array<{ id: string; originalId?: string; dedupeKey: string }>;
+  error?: string;
+}> {
+  const baseUrl = (options.baseUrl ?? getDirectoryApiBaseUrl()).replace(/\/+$/, '');
+  const fetcher = options.fetchImpl ?? fetch;
+
+  try {
+    const response = await fetcher(`${baseUrl}/api/directory-importer/leads/save`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+      },
+      body: JSON.stringify({ leads }),
+    });
+
+    const contentType = response.headers.get('content-type') ?? '';
+    if (!contentType.includes('application/json')) {
+      return {
+        ok: false,
+        savedCount: 0,
+        skippedCount: 0,
+        error: `Save endpoint returned non-JSON response (HTTP ${response.status}).`,
+      };
+    }
+
+    const payload = (await response.json()) as {
+      ok?: boolean;
+      savedCount?: number;
+      skippedCount?: number;
+      savedLeads?: Array<{ id: string; originalId?: string; dedupeKey: string }>;
+      error?: string;
+    };
+
+    if (!response.ok || !payload.ok) {
+      return {
+        ok: false,
+        savedCount: 0,
+        skippedCount: 0,
+        error: payload.error ?? `Failed to save leads to D1 (HTTP ${response.status}).`,
+      };
+    }
+
+    return {
+      ok: true,
+      savedCount: payload.savedCount ?? 0,
+      skippedCount: payload.skippedCount ?? 0,
+      savedLeads: payload.savedLeads,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      savedCount: 0,
+      skippedCount: 0,
+      error: `Unable to reach D1 save endpoint: ${err instanceof Error ? err.message : 'Network error'}`,
+    };
   }
+}
 
-  return 'https://lead-generator.abdulahadbutt420.workers.dev/api/directory-importer/fetch';
+export async function deleteSavedDirectoryLead(
+  id: string,
+  options: { baseUrl?: string; fetchImpl?: typeof fetch } = {}
+): Promise<{ ok: boolean; deleted: boolean; error?: string }> {
+  const baseUrl = (options.baseUrl ?? getDirectoryApiBaseUrl()).replace(/\/+$/, '');
+  const fetcher = options.fetchImpl ?? fetch;
+
+  try {
+    const response = await fetcher(
+      `${baseUrl}/api/directory-importer/leads/${encodeURIComponent(id)}`,
+      {
+        method: 'DELETE',
+        headers: { Accept: 'application/json' },
+      }
+    );
+
+    const contentType = response.headers.get('content-type') ?? '';
+    if (!contentType.includes('application/json')) {
+      return {
+        ok: false,
+        deleted: false,
+        error: `Delete endpoint returned non-JSON response (HTTP ${response.status}).`,
+      };
+    }
+
+    const payload = (await response.json()) as {
+      ok?: boolean;
+      deleted?: boolean;
+      error?: string;
+    };
+
+    if (!response.ok || !payload.ok) {
+      return {
+        ok: false,
+        deleted: false,
+        error: payload.error ?? `Failed to delete lead from D1 (HTTP ${response.status}).`,
+      };
+    }
+
+    return {
+      ok: true,
+      deleted: Boolean(payload.deleted),
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      deleted: false,
+      error: `Unable to reach D1 delete endpoint: ${err instanceof Error ? err.message : 'Network error'}`,
+    };
+  }
 }
 
 export async function fetchDirectoryViaProxy(

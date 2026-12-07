@@ -1,14 +1,36 @@
 import { Hono } from 'hono'
 import { cors } from 'hono/cors'
 import { directoryImporterRoutes } from './directory-importer/complianceProxy'
+import type { DirectoryImporterBindings } from './directory-importer/d1Store'
 import { fakerEN_US as faker } from '@faker-js/faker'
 import { PhoneNumberUtil } from 'google-libphonenumber'
 import { getRandomAreaCode, US_STATE_AREA_CODES } from './usStateAreaCodes'
 import { validateNanpPhone, validateStateZip, STATE_ZIP_RANGES } from './usValidator'
 
-const app = new Hono()
+const app = new Hono<{ Bindings: DirectoryImporterBindings }>()
 
-app.use('*', cors())
+const ALLOWED_CORS_ORIGINS = new Set([
+  'https://lead-generator-8wp.pages.dev',
+  'http://localhost:5173',
+  'http://127.0.0.1:5173',
+])
+
+const PAGES_PREVIEW_ORIGIN_REGEX = /^https:\/\/[a-z0-9-]+\.lead-generator-8wp\.pages\.dev$/
+
+app.use(
+  '*',
+  cors({
+    origin: (origin) => {
+      if (!origin) return null
+      if (ALLOWED_CORS_ORIGINS.has(origin) || PAGES_PREVIEW_ORIGIN_REGEX.test(origin)) {
+        return origin
+      }
+      return null
+    },
+    allowMethods: ['GET', 'POST', 'DELETE', 'OPTIONS'],
+    allowHeaders: ['Content-Type', 'Accept'],
+  })
+)
 
 const phoneUtil = PhoneNumberUtil.getInstance()
 

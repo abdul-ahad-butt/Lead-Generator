@@ -4,12 +4,14 @@ import {
   AlertTriangle,
   Check,
   CheckCircle2,
+  Database,
   Download,
   FileCode2,
   GitMerge,
   Globe,
   Loader2,
   Pencil,
+  RefreshCw,
   ShieldCheck,
   Trash2,
   Upload,
@@ -18,7 +20,13 @@ import {
 } from 'lucide-react';
 import type { ProfileRecord } from '../profileGenerator.ts';
 import type { DirectoryLead, FetchStatusEvent, LeadLocale } from './types.ts';
-import { fetchDirectoryViaProxy, IMPORTER_USER_AGENT } from './complianceFetcher.ts';
+import {
+  deleteSavedDirectoryLead,
+  fetchDirectoryViaProxy,
+  fetchSavedDirectoryLeads,
+  IMPORTER_USER_AGENT,
+  saveDirectoryLeadsToDb,
+} from './complianceFetcher.ts';
 import { parseDirectoryHtml } from './structuredParser.ts';
 import {
   buildNameFirmKey,
@@ -72,6 +80,7 @@ export const DirectoryImporterTab = ({
   const [locale, setLocale] = useState<LeadLocale>('auto');
 
   const [isProcessing, setIsProcessing] = useState<boolean>(false);
+  const [isDbBusy, setIsDbBusy] = useState<boolean>(false);
   const [statusBanner, setStatusBanner] = useState<StatusBannerState | null>(null);
 
   const [leads, setLeads] = useState<DirectoryLead[]>([]);
@@ -292,7 +301,27 @@ export const DirectoryImporterTab = ({
     }
   };
 
-  const handleDeleteRow = (id: string) => {
+  const handleDeleteRow = async (id: string) => {
+    const targetLead = leads.find((l) => l.id === id);
+    if (targetLead?.persistedInD1) {
+      setIsDbBusy(true);
+      const delRes = await deleteSavedDirectoryLead(id);
+      setIsDbBusy(false);
+      if (!delRes.ok) {
+        setStatusBanner({
+          tone: 'error',
+          title: 'D1 Delete Failed',
+          detail: delRes.error ?? 'Could not remove lead from D1.',
+        });
+        return;
+      }
+      setStatusBanner({
+        tone: 'info',
+        title: 'Removed Saved Lead',
+        detail: 'Deleted lead from Cloudflare D1 and preview table.',
+      });
+    }
+
     setLeads((prev) => prev.filter((l) => l.id !== id));
     setSelectedIds((prev) => {
       const next = new Set(prev);
@@ -398,6 +427,105 @@ export const DirectoryImporterTab = ({
       title: 'Combined Workbook Downloaded',
       detail: `Exported ${activeProfiles.length} active profile${activeProfiles.length === 1 ? '' : 's'} and ${exportList.length} directory lead${exportList.length === 1 ? '' : 's'} to ${baseName}_combined.xlsx.`,
       robotsAllowed: statusBanner?.robotsAllowed,
+    });
+  };
+
+  const handleSaveToD1 = async () => {
+    const targetLeads =
+      selectedValidLeads.length > 0
+        ? selectedValidLeads
+        : evaluatedLeads.filter((lead) => !lead.isDuplicate);
+
+    if (targetLeads.length === 0) {
+      setStatusBanner({
+        tone: 'warning',
+        title: 'No Valid Leads to Save',
+        detail: 'Select at least one non-duplicate directory lead to persist to Cloudflare D1.',
+      });
+      return;
+    }
+
+    setIsDbBusy(true);
+    const res = await saveDirectoryLeadsToDb(targetLeads);
+    setIsDbBusy(false);
+
+    if (!res.ok) {
+      setStatusBanner({
+        tone: 'error',
+        title: 'D1 Save Failed',
+        detail: res.error ?? 'Unable to persist leads to Cloudflare D1.',
+      });
+      return;
+    }
+
+    if (res.savedLeads && res.savedLeads.length > 0) {
+      const idRemap = new Map<string, string>();
+      for (const saved of res.savedLeads) {
+        if (saved.originalId) idRemap.set(saved.originalId, saved.id);
+        idRemap.set(saved.id, saved.id);
+      }
+
+      setLeads((prev) =>
+        prev.map((lead) => {
+          const newId = idRemap.get(lead.id);
+          if (!newId) return lead;
+          return {
+            ...lead,
+            id: newId,
+            persistedInD1: true,
+          };
+        })
+      );
+
+      setSelectedIds((prev) => {
+        const next = new Set<string>();
+        for (const id of prev) {
+          next.add(idRemap.get(id) ?? id);
+        }
+        return next;
+      });
+    }
+
+    setStatusBanner({
+      tone: 'success',
+      title: `Saved ${res.savedCount} Lead${res.savedCount === 1 ? '' : 's'} to D1`,
+      detail:
+        res.skippedCount > 0
+          ? `Persisted ${res.savedCount} new lead${res.savedCount === 1 ? '' : 's'} and skipped ${res.skippedCount} duplicate${res.skippedCount === 1 ? '' : 's'} already in D1.`
+          : 'All selected leads were saved to Cloudflare D1.',
+      robotsAllowed: statusBanner?.robotsAllowed,
+    });
+  };
+
+  const handleLoadSavedLeads = async () => {
+    setIsDbBusy(true);
+    const res = await fetchSavedDirectoryLeads();
+    setIsDbBusy(false);
+
+    if (!res.ok) {
+      setStatusBanner({
+        tone: 'error',
+        title: 'Load from D1 Failed',
+        detail: res.error ?? 'Could not retrieve saved leads from Cloudflare D1.',
+      });
+      return;
+    }
+
+    setLeads(res.leads);
+    setDuplicatesSkipped(0);
+    setSelectedIds(new Set(res.leads.map((l) => l.id)));
+    setMergedSessionPhoneKeys(new Set());
+    setMergedLeadIds(new Set());
+    setEditingId(null);
+    setEditDraft(null);
+
+    setStatusBanner({
+      tone: res.leads.length > 0 ? 'success' : 'info',
+      title: `Loaded ${res.leads.length} Saved Lead${res.leads.length === 1 ? '' : 's'} from D1`,
+      detail:
+        res.leads.length > 0
+          ? 'Saved leads loaded into preview table. You can merge them with Active Leads, export combined .xlsx, or delete records.'
+          : 'No saved directory leads found in Cloudflare D1 yet.',
     });
   };
 
@@ -576,29 +704,45 @@ export const DirectoryImporterTab = ({
           </span>
         </div>
 
-        <button
-          type="button"
-          disabled={isProcessing}
-          onClick={mode === 'url' ? handleImportFromUrl : handleParseSnapshot}
-          className="min-h-[44px] bg-[#00ff9d] hover:bg-[#00e68e] disabled:opacity-50 text-[#0B0F14] font-extrabold px-6 py-3 rounded-xl transition-colors shadow-[0_0_20px_rgba(0,255,157,0.2)] flex items-center justify-center gap-2 w-full sm:w-auto"
-        >
-          {isProcessing ? (
-            <>
-              <Loader2 size={17} className="animate-spin" />
-              Processing...
-            </>
-          ) : mode === 'url' ? (
-            <>
-              <Globe size={17} />
-              Fetch & Extract Leads
-            </>
-          ) : (
-            <>
-              <FileCode2 size={17} />
-              Parse HTML Snapshot
-            </>
-          )}
-        </button>
+        <div className="flex flex-col sm:flex-row gap-3 w-full sm:w-auto">
+          <button
+            type="button"
+            disabled={isDbBusy || isProcessing}
+            onClick={handleLoadSavedLeads}
+            className="min-h-[44px] bg-[#0B0F14] hover:bg-[#1b232d] disabled:opacity-50 text-slate-200 border border-[#2A3138] hover:border-[#00ff9d]/60 font-bold px-4 py-3 rounded-xl transition-colors flex items-center justify-center gap-2 w-full sm:w-auto text-xs sm:text-sm"
+          >
+            {isDbBusy ? (
+              <Loader2 size={16} className="animate-spin text-[#00ff9d]" />
+            ) : (
+              <RefreshCw size={16} className="text-[#00ff9d]" />
+            )}
+            Load Saved Leads
+          </button>
+
+          <button
+            type="button"
+            disabled={isProcessing}
+            onClick={mode === 'url' ? handleImportFromUrl : handleParseSnapshot}
+            className="min-h-[44px] bg-[#00ff9d] hover:bg-[#00e68e] disabled:opacity-50 text-[#0B0F14] font-extrabold px-6 py-3 rounded-xl transition-colors shadow-[0_0_20px_rgba(0,255,157,0.2)] flex items-center justify-center gap-2 w-full sm:w-auto"
+          >
+            {isProcessing ? (
+              <>
+                <Loader2 size={17} className="animate-spin" />
+                Processing...
+              </>
+            ) : mode === 'url' ? (
+              <>
+                <Globe size={17} />
+                Fetch & Extract Leads
+              </>
+            ) : (
+              <>
+                <FileCode2 size={17} />
+                Parse HTML Snapshot
+              </>
+            )}
+          </button>
+        </div>
       </div>
 
       {/* Status Feedback Banner */}
@@ -677,7 +821,25 @@ export const DirectoryImporterTab = ({
               )}
             </div>
 
-            <div className="flex flex-col sm:flex-row gap-3">
+            <div className="flex flex-col sm:flex-row flex-wrap gap-2.5">
+              <button
+                type="button"
+                disabled={isDbBusy}
+                onClick={handleSaveToD1}
+                className="min-h-[44px] px-4 py-2.5 rounded-xl bg-[#0B0F14] hover:bg-[#1b232d] disabled:opacity-50 border border-[#00ff9d]/40 text-[#00ff9d] text-xs sm:text-sm font-bold flex items-center justify-center gap-2 transition-colors"
+              >
+                <Database size={16} />
+                Save to D1
+              </button>
+              <button
+                type="button"
+                disabled={isDbBusy}
+                onClick={handleLoadSavedLeads}
+                className="min-h-[44px] px-4 py-2.5 rounded-xl bg-[#0B0F14] hover:bg-[#1b232d] disabled:opacity-50 border border-[#2A3138] text-slate-200 text-xs sm:text-sm font-bold flex items-center justify-center gap-2 transition-colors"
+              >
+                <RefreshCw size={16} className="text-[#00ff9d]" />
+                Load Saved Leads
+              </button>
               <button
                 type="button"
                 onClick={handleMergeClick}

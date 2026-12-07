@@ -16,6 +16,8 @@ export interface DirectoryLead {
   isValid?: boolean;
   validationNotes?: string[];
   extractionSource?: 'json-ld' | 'semantic-html';
+  persistedInD1?: boolean;
+  createdAt?: string;
 }
 
 export interface ImportResponse {
