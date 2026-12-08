@@ -1,10 +1,9 @@
-const PRODUCTION_WORKER_URL = 'https://lead-generator.abdulahadbutt420.workers.dev';
-
 /**
  * Resolves the base URL for the Directory Importer backend endpoints.
  * - Uses VITE_API_BASE_URL when explicitly set (stripped of trailing slash).
- * - Uses '' in local Vite dev mode so requests go through the Vite dev proxy.
- * - Falls back to the production Cloudflare Worker URL in production builds.
+ * - Defaults to '' (same-origin `/api/directory-importer/*`) in both local dev
+ *   and Cloudflare Pages production so frontend + Pages Function share one domain
+ *   with zero CORS errors.
  */
 export function getDirectoryApiBaseUrl(): string {
   const metaEnv =
@@ -21,9 +20,5 @@ export function getDirectoryApiBaseUrl(): string {
     return explicitBase;
   }
 
-  if (metaEnv?.DEV) {
-    return '';
-  }
-
-  return PRODUCTION_WORKER_URL;
+  return '';
 }

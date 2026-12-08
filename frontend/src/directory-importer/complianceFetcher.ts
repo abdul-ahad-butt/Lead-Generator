@@ -1302,7 +1302,7 @@ export async function fetchDirectoryViaProxy(
       robotsStatus: 'unknown',
       crawlDelayMs: MIN_POLITE_DELAY_MS,
       warnings: [],
-      error: `CORS/Network error (${message}) reaching ${endpoint}. Ensure the Cloudflare Worker is deployed with CORS enabled, or use Paste / Upload Saved HTML.`,
+      error: `CORS/Network error (${message}) reaching ${endpoint}. Ensure the API endpoint is reachable, or use Paste / Upload Saved HTML.`,
     };
   }
 }

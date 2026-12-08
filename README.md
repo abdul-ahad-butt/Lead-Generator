@@ -3,10 +3,11 @@
 A full-stack lead generation and compliant directory extraction platform built on **React 19 + Vite + Tailwind CSS + SheetJS** (Cloudflare Pages) and **Hono + Cloudflare Workers + D1** (Cloudflare Workers).
 
 ## Live Deployment
-- **Frontend (Cloudflare Pages):** https://lead-generator-8wp.pages.dev/
-- **Backend API (Cloudflare Workers):** https://lead-generator.abdulahadbutt420.workers.dev/
+- **Frontend & Same-Origin Pages Functions (Cloudflare Pages):** https://lead-generator-8wp.pages.dev/
+- **API Endpoints (Same-Origin):** `https://lead-generator-8wp.pages.dev/api/directory-importer/*` via `frontend/functions/api/directory-importer/[[route]].ts`
+- **Standalone Worker (Optional / Legacy):** `backend/` (`https://lead-generator.abdulahadbutt420.workers.dev/`)
 
-Both `frontend/` and `backend/` deploy continuously from GitHub. The backend initializes its D1 schema (`directory_leads` and `host_compliance_cache`) automatically once per Worker isolate via `ensureDirectoryImporterSchema`.
+Both the React frontend and same-origin `/api/directory-importer/*` Pages Function deploy automatically together on every push to GitHub under Cloudflare Pages (`frontend/`).
 
 ---
 

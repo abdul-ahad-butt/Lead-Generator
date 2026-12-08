@@ -4,7 +4,6 @@ import type { ProfileRecord } from '../profileGenerator.ts';
 import type { DirectoryLead } from './types.ts';
 import { getDirectoryApiBaseUrl } from './apiConfig.ts';
 import { TiltCard3D } from '../components/ui/TiltCard3D.tsx';
-import { EmptyImporterGuide } from './EmptyImporterGuide.tsx';
 import { ExtractionConfigPanel } from './ExtractionConfigPanel.tsx';
 import { ExportActionBar } from './ExportActionBar.tsx';
 import { ImporterSourceControls } from './ImporterSourceControls.tsx';
@@ -133,11 +132,11 @@ export const DirectoryImporterTab = ({
         type="button"
         onClick={() => void pingWorkerHealth()}
         disabled={isRefreshingHealth}
-        title={`Worker endpoint: ${displayHealthUrl} (click to re-check)`}
+        title={`Same-origin API endpoint: ${displayHealthUrl} (click to re-check)`}
         className="inline-flex items-center gap-1.5 bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/30 text-emerald-300 px-3 py-1.5 rounded-lg font-medium transition-colors cursor-pointer disabled:opacity-75"
       >
         <span className="w-2 h-2 rounded-full bg-emerald-400" aria-hidden="true" />
-        <span>Worker: Online · D1 Ready</span>
+        <span>API: Online · D1 Ready</span>
         <RefreshCw size={12} className={isRefreshingHealth ? 'animate-spin' : 'opacity-75'} />
       </button>
     ) : workerHealth === 'd1-offline' ? (
@@ -145,11 +144,11 @@ export const DirectoryImporterTab = ({
         type="button"
         onClick={() => void pingWorkerHealth()}
         disabled={isRefreshingHealth}
-        title={`Worker endpoint reachable (${displayHealthUrl}), D1 offline (click to re-check)`}
-        className="inline-flex items-center gap-1.5 bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/30 text-amber-300 px-3 py-1.5 rounded-lg font-medium transition-colors cursor-pointer disabled:opacity-75"
+        title={`Same-origin proxy ready at ${displayHealthUrl}; D1 binding optional (click to re-check)`}
+        className="inline-flex items-center gap-1.5 bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/30 text-emerald-300 px-3 py-1.5 rounded-lg font-medium transition-colors cursor-pointer disabled:opacity-75"
       >
-        <span className="w-2 h-2 rounded-full bg-amber-400" aria-hidden="true" />
-        <span>Worker: Online · D1 Offline</span>
+        <span className="w-2 h-2 rounded-full bg-emerald-400" aria-hidden="true" />
+        <span>API: Online · Proxy Ready</span>
         <RefreshCw size={12} className={isRefreshingHealth ? 'animate-spin' : 'opacity-75'} />
       </button>
     ) : workerHealth === 'unreachable' ? (
@@ -157,22 +156,22 @@ export const DirectoryImporterTab = ({
         type="button"
         onClick={() => void pingWorkerHealth()}
         disabled={isRefreshingHealth}
-        title={`Unreachable Worker endpoint: ${displayHealthUrl} (click to retry)`}
+        title={`Unreachable API endpoint: ${displayHealthUrl} (click to retry)`}
         className="inline-flex items-center gap-1.5 bg-red-500/10 hover:bg-red-500/20 border border-red-500/30 text-red-300 px-3 py-1.5 rounded-lg font-medium transition-colors cursor-pointer disabled:opacity-75"
       >
         <span className="w-2 h-2 rounded-full bg-red-400" aria-hidden="true" />
-        <span>Worker: Unreachable</span>
+        <span>API: Unreachable</span>
         <RefreshCw size={12} className={isRefreshingHealth ? 'animate-spin' : 'opacity-75'} />
       </button>
     ) : (
       <button
         type="button"
         onClick={() => void pingWorkerHealth()}
-        title={`Checking Worker endpoint: ${displayHealthUrl}`}
+        title={`Checking API endpoint: ${displayHealthUrl}`}
         className="inline-flex items-center gap-1.5 bg-[#0B0F14] hover:border-slate-500 border border-[#2A3138] text-slate-400 px-3 py-1.5 rounded-lg transition-colors cursor-pointer"
       >
         <RefreshCw size={12} className="animate-spin text-slate-400" />
-        <span>Worker: Checking...</span>
+        <span>API: Checking...</span>
       </button>
     );
 
@@ -238,10 +237,6 @@ export const DirectoryImporterTab = ({
       )}
 
       <StatusBanner banner={state.statusBanner} />
-
-      {state.evaluatedLeads.length === 0 && !state.isProcessing && (
-        <EmptyImporterGuide activeMode={state.mode} onSelectMode={state.setMode} />
-      )}
 
       {state.evaluatedLeads.length > 0 && (
         <div className="space-y-4 pt-3 border-t border-[#2A3138]">

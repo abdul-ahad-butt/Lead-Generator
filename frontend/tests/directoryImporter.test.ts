@@ -45,6 +45,7 @@ import {
 } from '../src/directory-importer/excelBridge.ts';
 import type { ProfileRecord } from '../src/profileGenerator.ts';
 import type { DirectoryLead } from '../src/directory-importer/types.ts';
+import { onRequest } from '../functions/api/directory-importer/[[route]].ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
@@ -510,11 +511,8 @@ describe('Compliant Directory Lead Importer', () => {
     assert.ok(okRes.html.includes('Elena Vance'));
   });
 
-  it('resolves production worker API base URL and exercises D1 save/load/delete client wrappers', async () => {
-    assert.equal(
-      getDirectoryApiBaseUrl(),
-      'https://lead-generator.abdulahadbutt420.workers.dev'
-    );
+  it('defaults to same-origin API base URL and exercises D1 save/load/delete client wrappers', async () => {
+    assert.equal(getDirectoryApiBaseUrl(), '');
 
     const parsed = parseDirectoryHtml(SAMPLE_HTML, {
       locale: 'auto',
@@ -1033,5 +1031,58 @@ describe('Compliant Directory Lead Importer', () => {
     assert.equal(parsedMulti[0].companyOrFirm, 'First Firm LLP');
     assert.equal(parsedMulti[0].email, '');
     assert.equal(parsedMulti[1].fullName, 'Elena Vance');
+  });
+
+  it('handles Cloudflare Pages Function health, SSRF blocks, API key validation, and unbound D1 fallback', async () => {
+    const healthRes = await onRequest({
+      request: new Request('https://lead-generator-8wp.pages.dev/api/directory-importer/health'),
+      env: {},
+    });
+    assert.equal(healthRes.status, 200);
+    const healthJson = (await healthRes.json()) as {
+      ok?: boolean;
+      d1Connected?: boolean;
+      runtime?: string;
+    };
+    assert.equal(healthJson.ok, true);
+    assert.equal(healthJson.d1Connected, false);
+    assert.equal(healthJson.runtime, 'cloudflare-pages-function');
+
+    const ssrfRes = await onRequest({
+      request: new Request('https://lead-generator-8wp.pages.dev/api/directory-importer/fetch', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ url: 'http://127.0.0.1:8080/internal' }),
+      }),
+      env: {},
+    });
+    assert.equal(ssrfRes.status, 400);
+    const ssrfJson = (await ssrfRes.json()) as { ok?: boolean; error?: string };
+    assert.equal(ssrfJson.ok, false);
+    assert.match(ssrfJson.error ?? '', /SSRF guard blocked/i);
+
+    const missingKeyRes = await onRequest({
+      request: new Request(
+        'https://lead-generator-8wp.pages.dev/api/directory-importer/places-search',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ query: 'Employment Lawyer', location: 'Yorkville, IL' }),
+        }
+      ),
+      env: {},
+    });
+    assert.equal(missingKeyRes.status, 400);
+    const missingKeyJson = (await missingKeyRes.json()) as { error?: string };
+    assert.match(missingKeyJson.error ?? '', /Google Places API/i);
+
+    const leadsRes = await onRequest({
+      request: new Request('https://lead-generator-8wp.pages.dev/api/directory-importer/leads'),
+      env: {},
+    });
+    assert.equal(leadsRes.status, 503);
+    const leadsJson = (await leadsRes.json()) as { ok?: boolean; error?: string };
+    assert.equal(leadsJson.ok, false);
+    assert.match(leadsJson.error ?? '', /D1 database is not bound/i);
   });
 });
