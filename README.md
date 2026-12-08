@@ -17,9 +17,8 @@ Both the React frontend and same-origin `/api/directory-importer/*` Pages Functi
 - **USA Generator (`src/profileGenerator.ts`, `src/usePhoneStateSync.ts`, `src/excelExporter.ts`, `src/ResultsSection.tsx`):**
   Generates state-aligned NANP phone profiles synced with realistic addresses, area codes, and instant `.xlsx` export.
 - **Compliant Directory Lead Importer (`src/directory-importer/` — lazy-loaded via `React.lazy`):**
-  - **Live Places Search (API):** Query Google Places API (New) using an optional in-tab `X-Google-Places-Key` header (kept in memory on the Worker and never stored in D1 or logs).
-  - **Import from URL:** Fetches authorized public directories through the Cloudflare Worker compliance proxy enforcing `robots.txt` (`LeadGenerator-Importer/1.0`), SSRF guards, polite per-host delays, and optional `robots.txt`-compliant firm-website enrichment.
-  - **Paste / Upload Saved HTML:** Offline multi-file `.html` / pasted HTML extraction supporting 10 structured lead fields (`companyOrFirm`, `contactRole`, `fullName`, `phone`, `practiceAreas`, `email`, `address`, `website`, `hoursOrNotes`, `sourceUrl`) with `-----` placeholders for unfound fields.
+  - **Import from URL (Default):** Fetches authorized public directories through the same-origin Cloudflare Pages Function proxy enforcing `robots.txt` (`LeadGenerator-Importer/1.0`), SSRF guards, polite per-host delays, and optional `robots.txt`-compliant firm-website enrichment.
+  - **Paste / Upload Saved HTML:** Drag-and-drop or browse multiple saved `.html` files (or paste raw HTML markup) for instant 1-click offline extraction into 10 structured columns (`companyOrFirm`, `contactRole`, `fullName`, `phone`, `practiceAreas`, `email`, `address`, `website`, `hoursOrNotes`, `sourceUrl`) with `-----` placeholders for unfound fields.
   - **Exports & Filtering:** Live search, quick filters (`All`, `Has Email`, `Has Phone`, `Has Website`), bulk select/clear controls, and on-demand dynamic `xlsx` export (`.xlsx`, UTF-8 BOM `.csv`, Google Sheets TSV clipboard + `sheets.new`).
 
 ### 2. Backend (`backend/`)

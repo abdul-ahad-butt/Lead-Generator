@@ -226,53 +226,77 @@ export const ExtractionConfigPanel = ({
           </p>
         )}
 
-        <div className="space-y-2.5 pt-1">
+        <div className="space-y-3 pt-1">
           <div className="flex items-center justify-between gap-3">
             <label htmlFor="skip-incomplete-toggle" className="text-xs sm:text-sm font-medium text-slate-300 cursor-pointer select-none">
               Skip leads missing required fields
             </label>
-            <button
-              id="skip-incomplete-toggle"
-              type="button"
-              role="switch"
-              aria-checked={config.skipIncompleteRows}
-              onClick={() => onChange({ ...config, skipIncompleteRows: !config.skipIncompleteRows })}
-              className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full border transition-colors ${
-                config.skipIncompleteRows
-                  ? 'bg-[#00ff9d] border-[#00ff9d]'
-                  : 'bg-[#0B0F14] border-slate-600'
-              }`}
-            >
+            <div className="flex items-center gap-2.5 shrink-0">
               <span
-                className={`inline-block h-5 w-5 rounded-full shadow transition-transform ${
-                  config.skipIncompleteRows
-                    ? 'translate-x-6 bg-[#0B0F14]'
-                    : 'translate-x-1 bg-slate-400'
+                className={`text-[11px] font-bold uppercase tracking-wider ${
+                  config.skipIncompleteRows ? 'text-[#00ff9d]' : 'text-slate-400'
                 }`}
-              />
-            </button>
+              >
+                {config.skipIncompleteRows ? 'ON' : 'OFF'}
+              </span>
+              <button
+                id="skip-incomplete-toggle"
+                type="button"
+                role="switch"
+                aria-checked={config.skipIncompleteRows}
+                onClick={() => onChange({ ...config, skipIncompleteRows: !config.skipIncompleteRows })}
+                style={{
+                  backgroundColor: config.skipIncompleteRows ? '#00ff9d' : '#1e293b',
+                  borderColor: config.skipIncompleteRows ? '#00ff9d' : '#475569',
+                }}
+                className="relative inline-flex h-7 w-12 shrink-0 items-center rounded-full border transition-colors cursor-pointer"
+              >
+                <span
+                  style={{
+                    backgroundColor: config.skipIncompleteRows ? '#0B0F14' : '#cbd5e1',
+                  }}
+                  className={`inline-block h-5 w-5 rounded-full shadow transition-transform ${
+                    config.skipIncompleteRows ? 'translate-x-6' : 'translate-x-1'
+                  }`}
+                />
+              </button>
+            </div>
           </div>
 
           <div className="flex items-center justify-between gap-3">
             <label htmlFor="enrich-website-toggle" className="text-xs sm:text-sm font-medium text-slate-300 cursor-pointer select-none">
               Enrich Missing Email / Contact from Firm Website (robots.txt compliant)
             </label>
-            <button
-              id="enrich-website-toggle"
-              type="button"
-              role="switch"
-              aria-checked={enrichFromWebsite}
-              onClick={() => onToggleEnrich(!enrichFromWebsite)}
-              className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full border transition-colors ${
-                enrichFromWebsite ? 'bg-[#00ff9d] border-[#00ff9d]' : 'bg-[#0B0F14] border-slate-600'
-              }`}
-            >
+            <div className="flex items-center gap-2.5 shrink-0">
               <span
-                className={`inline-block h-5 w-5 rounded-full shadow transition-transform ${
-                  enrichFromWebsite ? 'translate-x-6 bg-[#0B0F14]' : 'translate-x-1 bg-slate-400'
+                className={`text-[11px] font-bold uppercase tracking-wider ${
+                  enrichFromWebsite ? 'text-[#00ff9d]' : 'text-slate-400'
                 }`}
-              />
-            </button>
+              >
+                {enrichFromWebsite ? 'ON' : 'OFF'}
+              </span>
+              <button
+                id="enrich-website-toggle"
+                type="button"
+                role="switch"
+                aria-checked={enrichFromWebsite}
+                onClick={() => onToggleEnrich(!enrichFromWebsite)}
+                style={{
+                  backgroundColor: enrichFromWebsite ? '#00ff9d' : '#1e293b',
+                  borderColor: enrichFromWebsite ? '#00ff9d' : '#475569',
+                }}
+                className="relative inline-flex h-7 w-12 shrink-0 items-center rounded-full border transition-colors cursor-pointer"
+              >
+                <span
+                  style={{
+                    backgroundColor: enrichFromWebsite ? '#0B0F14' : '#cbd5e1',
+                  }}
+                  className={`inline-block h-5 w-5 rounded-full shadow transition-transform ${
+                    enrichFromWebsite ? 'translate-x-6' : 'translate-x-1'
+                  }`}
+                />
+              </button>
+            </div>
           </div>
         </div>
       </div>

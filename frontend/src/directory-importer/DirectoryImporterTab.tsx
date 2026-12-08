@@ -179,30 +179,23 @@ export const DirectoryImporterTab = ({
     <TiltCard3D className="bg-[#141A21]/95 border border-[#2A3138] rounded-2xl p-4 sm:p-6 md:p-8 space-y-6 shadow-2xl overflow-hidden">
       <ImporterSourceControls
         mode={state.mode}
-        placesApiKey={state.placesApiKey}
-        savePlacesKeyInBrowser={state.savePlacesKeyInBrowser}
-        placesQuery={state.placesQuery}
-        placesLocation={state.placesLocation}
         urlInput={state.urlInput}
         htmlInput={state.htmlInput}
         snapshotSource={state.snapshotSource}
         uploadedFilesCount={state.uploadedFilesCount}
+        uploadedFileNames={state.uploadedFileNames}
         locale={state.locale}
         isProcessing={state.isProcessing}
         isDbBusy={state.isDbBusy}
         hasSelectedFields={state.extractionConfig.selectedFields.length > 0}
         onModeChange={state.setMode}
-        onPlacesApiKeyChange={state.setPlacesApiKey}
-        onToggleSavePlacesKey={state.setSavePlacesKeyInBrowser}
-        onClearPlacesKey={state.clearPlacesApiKey}
-        onPlacesQueryChange={state.setPlacesQuery}
-        onPlacesLocationChange={state.setPlacesLocation}
         onUrlChange={state.setUrlInput}
         onHtmlChange={state.setHtmlInput}
         onSnapshotSourceChange={state.setSnapshotSource}
         onLocaleChange={state.setLocale}
         onUploadHtml={state.handleHtmlFileUpload}
-        onSearchPlaces={state.handleSearchPlaces}
+        onDropHtmlFiles={(files) => void state.handleHtmlFileDrop(files)}
+        onClearUploadedFiles={state.clearUploadedFiles}
         onFetchUrl={state.handleImportFromUrl}
         onParseSnapshot={state.handleParseSnapshot}
         onLoadSaved={state.handleLoadSavedLeads}
@@ -238,18 +231,6 @@ export const DirectoryImporterTab = ({
 
       <StatusBanner
         banner={state.statusBanner}
-        onSearchViaPlaces={(blockedUrl) => {
-          state.switchFromUrlToPlaces(blockedUrl);
-          window.setTimeout(() => {
-            const targetEl =
-              document.getElementById('places-api-key-input') ??
-              document.getElementById('places-query-input');
-            if (targetEl) {
-              targetEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
-              targetEl.focus();
-            }
-          }, 120);
-        }}
         onSwitchToHtml={() => {
           state.switchToSnapshotHtml();
           window.setTimeout(() => {

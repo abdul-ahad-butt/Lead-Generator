@@ -1192,5 +1192,15 @@ describe('Compliant Directory Lead Importer', () => {
     assert.equal(ws['F3']?.v, '-----');
     assert.equal(ws['H3']?.v, '-----');
     assert.equal(ws['I3']?.v, '-----');
+
+    // Verify 2-mode UI contains zero Places / API key prompts and defaults mode to 'url' + skipIncompleteRows: false
+    const importerDir = join(__dirname, '..', 'src', 'directory-importer');
+    const sourceControlsText = readFileSync(join(importerDir, 'ImporterSourceControls.tsx'), 'utf8');
+    const statusBannerText = readFileSync(join(importerDir, 'StatusBanner.tsx'), 'utf8');
+    const hookText = readFileSync(join(importerDir, 'useDirectoryImporter.ts'), 'utf8');
+    assert.ok(!/Live Places Search|Google Places API Key|places-api-key-input/i.test(sourceControlsText));
+    assert.ok(!/Search Live via Places API/i.test(statusBannerText));
+    assert.match(hookText, /useState<ImportMode>\('url'\)/);
+    assert.match(hookText, /skipIncompleteRows:\s*false/);
   });
 });

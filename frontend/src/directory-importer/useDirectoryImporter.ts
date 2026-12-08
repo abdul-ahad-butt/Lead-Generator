@@ -13,12 +13,10 @@ import {
   fetchSavedDirectoryLeads,
   IMPORTER_USER_AGENT,
   saveDirectoryLeadsToDb,
-  searchPlacesLeads,
 } from './complianceFetcher.ts';
 import {
   DEFAULT_EXTRACTION_CONFIG,
   detectDirectoryListingSummary,
-  extractSearchHintFromUrl,
   parseDirectoryHtml,
 } from './structuredParser.ts';
 import {
@@ -37,39 +35,15 @@ import {
 import { enrichSingleLeadFromWebsite } from './websiteEnricher.ts';
 import type { LeadEditDraft } from './LeadPreviewList.tsx';
 
-export type ImportMode = 'places' | 'url' | 'snapshot';
+export type ImportMode = 'url' | 'snapshot';
 
-const PLACES_API_KEY_STORAGE_KEY = 'leadgen_google_places_api_key';
-
-function readStoredPlacesApiKey(): string {
-  try {
-    if (typeof window === 'undefined' || !window.localStorage) return '';
-    return window.localStorage.getItem(PLACES_API_KEY_STORAGE_KEY) ?? '';
-  } catch {
-    return '';
-  }
-}
-
-function writeStoredPlacesApiKey(apiKey: string): void {
-  try {
-    if (typeof window === 'undefined' || !window.localStorage) return;
-    if (apiKey.trim()) {
-      window.localStorage.setItem(PLACES_API_KEY_STORAGE_KEY, apiKey.trim());
-    } else {
-      window.localStorage.removeItem(PLACES_API_KEY_STORAGE_KEY);
-    }
-  } catch {
-    // Ignore storage quota or private-mode restrictions
-  }
-}
-
-function removeStoredPlacesApiKey(): void {
-  try {
-    if (typeof window === 'undefined' || !window.localStorage) return;
-    window.localStorage.removeItem(PLACES_API_KEY_STORAGE_KEY);
-  } catch {
-    // Ignore storage restrictions
-  }
+function createInitialExtractionConfig(): ExtractionConfig {
+  return {
+    ...DEFAULT_EXTRACTION_CONFIG,
+    selectedFields: [...DEFAULT_EXTRACTION_CONFIG.selectedFields],
+    requiredFields: [],
+    skipIncompleteRows: false,
+  };
 }
 
 export interface StatusBannerState {
@@ -101,20 +75,14 @@ export function useDirectoryImporter(
   outputFileName: string,
   onMergeLeads: (leads: DirectoryLead[]) => number
 ) {
-  const [mode, setMode] = useState<ImportMode>('places');
-  const [placesApiKey, setPlacesApiKey] = useState<string>(() => readStoredPlacesApiKey());
-  const [savePlacesKeyInBrowser, setSavePlacesKeyInBrowser] = useState<boolean>(
-    () => readStoredPlacesApiKey().length > 0
-  );
-  const [placesQuery, setPlacesQuery] = useState<string>('Employment Lawyer');
-  const [placesLocation, setPlacesLocation] = useState<string>('Yorkville, IL');
+  const [mode, setMode] = useState<ImportMode>('url');
   const [urlInput, setUrlInput] = useState<string>('');
   const [htmlInput, setHtmlInput] = useState<string>('');
   const [snapshotSource, setSnapshotSource] = useState<string>('local-html-snapshot');
   const [uploadedSnapshots, setUploadedSnapshots] = useState<Array<{ name: string; html: string }>>([]);
   const [locale, setLocale] = useState<LeadLocale>('auto');
   const [extractionConfig, setExtractionConfig] =
-    useState<ExtractionConfig>(DEFAULT_EXTRACTION_CONFIG);
+    useState<ExtractionConfig>(createInitialExtractionConfig);
   const [enrichFromWebsite, setEnrichFromWebsite] = useState<boolean>(false);
 
   const [isProcessing, setIsProcessing] = useState<boolean>(false);
@@ -303,69 +271,6 @@ export function useDirectoryImporter(
     });
   };
 
-  const handleSearchPlaces = async () => {
-    if (!placesQuery.trim() && !placesLocation.trim()) {
-      setStatusBanner({
-        tone: 'error',
-        title: 'Missing Search Terms',
-        detail: 'Enter a business/practice keyword or location to search via Google Places API.',
-      });
-      return;
-    }
-
-    setPendingConfirmation(null);
-    setIsProcessing(true);
-    setStatusBanner({
-      tone: 'info',
-      title: 'Searching Google Places API (New)',
-      detail: `Searching "${placesQuery.trim()}" in "${placesLocation.trim() || 'any location'}"...`,
-    });
-
-    const res = await searchPlacesLeads(
-      {
-        query: placesQuery,
-        location: placesLocation,
-        maxLeads: extractionConfig.maxLeads ?? 20,
-      },
-      { apiKey: placesApiKey.trim() || undefined }
-    );
-    setIsProcessing(false);
-
-    if (!res.ok) {
-      setStatusBanner({
-        tone: 'error',
-        title:
-          res.status === 400 || res.status === 503
-            ? 'Google Places API Key Required'
-            : 'Live Places Search Failed',
-        detail: res.error ?? 'Could not complete Google Places search.',
-      });
-      return;
-    }
-
-    const dedup = deduplicateLeads(res.leads, activeProfiles);
-    setLeads(dedup.leads);
-    setDuplicatesSkipped(dedup.duplicatesSkipped);
-    setSelectedIds(new Set(dedup.leads.filter((l) => !l.isDuplicate).map((l) => l.id)));
-    setMergedSessionPhoneKeys(new Set());
-    setMergedLeadIds(new Set());
-    setEditingId(null);
-    setEditDraft(null);
-
-    setStatusBanner({
-      tone: dedup.leads.length > 0 ? 'success' : 'warning',
-      title: `Found ${dedup.leads.length} Live Business Lead${dedup.leads.length === 1 ? '' : 's'}`,
-      detail:
-        dedup.leads.length > 0
-          ? `Loaded from Google Places API (New)${res.hasMore ? ' (more pages available via higher lead count)' : ''}.`
-          : 'No matching businesses found for this query/location.',
-    });
-
-    if (enrichFromWebsite && dedup.leads.length > 0) {
-      await runWebsiteEnrichment(dedup.leads);
-    }
-  };
-
   const handleImportFromUrl = async () => {
     setPendingConfirmation(null);
     setIsProcessing(true);
@@ -381,16 +286,21 @@ export function useDirectoryImporter(
     if (!result.ok) {
       const blockedByPolicy =
         result.robotsStatus === 'disallowed' || result.status === 403;
+      const sanitizedError = (result.error ?? '')
+        .replace(/Use Live Places Search \(API\) or Paste \/ Upload Saved HTML\.?/gi, 'Use Paste / Upload Saved HTML (Ctrl+S) instead.')
+        .replace(/Live Places Search \(API\) or /gi, '')
+        .trim();
       setStatusBanner({
         tone: 'error',
         title:
           result.robotsStatus === 'disallowed'
             ? 'Disallowed by robots.txt'
             : result.status === 0
-            ? 'CORS / Network Error'
+            ? 'Network / Proxy Error'
             : `Upstream HTTP ${result.status || 'Error'}`,
         detail:
-          result.error ?? 'Unable to fetch this directory URL. Use Paste / Upload Saved HTML instead.',
+          sanitizedError ||
+          'Unable to fetch this directory URL. Use Paste / Upload Saved HTML (Ctrl+S) instead.',
         robotsStatus: result.robotsStatus ?? 'unknown',
         warnings: result.warnings,
         sourceUrl: urlInput.trim(),
@@ -450,7 +360,7 @@ export function useDirectoryImporter(
       }
     }
 
-    setPendingConfirmation({
+    void executePendingImport({
       batches,
       robotsStatus: 'allowed',
       warnings: [
@@ -465,16 +375,25 @@ export function useDirectoryImporter(
     });
   };
 
-  const handleHtmlFileUpload = async (e: ChangeEvent<HTMLInputElement>) => {
-    const files = Array.from(e.target.files ?? []);
-    if (files.length === 0) return;
+  const loadSnapshotFiles = async (rawFiles: File[]) => {
+    const htmlFiles = rawFiles.filter(
+      (f) => /\.html?$/i.test(f.name) || f.type === 'text/html' || !f.type
+    );
+    if (htmlFiles.length === 0) {
+      setStatusBanner({
+        tone: 'error',
+        title: 'Unsupported File Type',
+        detail: 'Please select or drop .html or .htm files saved from your browser (Ctrl+S).',
+      });
+      return;
+    }
 
     try {
       const loaded = await Promise.all(
-        files.map(async (file) => ({ name: file.name, html: await file.text() }))
+        htmlFiles.map(async (file) => ({ name: file.name, html: await file.text() }))
       );
       setUploadedSnapshots(loaded);
-      const totalKb = files.reduce((acc, f) => acc + f.size, 0) / 1024;
+      const totalKb = htmlFiles.reduce((acc, f) => acc + f.size, 0) / 1024;
       if (loaded.length === 1) {
         setHtmlInput(loaded[0].html);
         setSnapshotSource(`file://${loaded[0].name}`);
@@ -484,8 +403,8 @@ export function useDirectoryImporter(
       }
       setStatusBanner({
         tone: 'info',
-        title: `Loaded ${loaded.length} Snapshot File${loaded.length === 1 ? '' : 's'}`,
-        detail: `${totalKb.toFixed(1)} KB ready. Click "Parse HTML Snapshot" to extract leads offline.`,
+        title: `Loaded ${loaded.length} HTML File${loaded.length === 1 ? '' : 's'}`,
+        detail: `${totalKb.toFixed(1)} KB ready. Click "Extract Leads" to inspect the 10-column table and export to Excel or Google Sheets.`,
       });
     } catch {
       setStatusBanner({
@@ -493,9 +412,28 @@ export function useDirectoryImporter(
         title: 'File Read Error',
         detail: 'Could not read one or more selected HTML files.',
       });
+    }
+  };
+
+  const handleHtmlFileUpload = async (e: ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files ?? []);
+    if (files.length === 0) return;
+    try {
+      await loadSnapshotFiles(files);
     } finally {
       e.target.value = '';
     }
+  };
+
+  const handleHtmlFileDrop = async (files: File[]) => {
+    if (files.length === 0) return;
+    await loadSnapshotFiles(files);
+  };
+
+  const clearUploadedFiles = () => {
+    setUploadedSnapshots([]);
+    setHtmlInput('');
+    setSnapshotSource('local-html-snapshot');
   };
 
   const handleDeleteRow = async (id: string) => {
@@ -646,39 +584,9 @@ export function useDirectoryImporter(
     setEditDraft(null);
   };
 
-  const updatePlacesApiKey = (nextKey: string) => {
-    setPlacesApiKey(nextKey);
-    if (savePlacesKeyInBrowser) {
-      writeStoredPlacesApiKey(nextKey);
-    }
-  };
-
-  const toggleSavePlacesKeyInBrowser = (save: boolean) => {
-    setSavePlacesKeyInBrowser(save);
-    if (save) {
-      writeStoredPlacesApiKey(placesApiKey);
-    } else {
-      removeStoredPlacesApiKey();
-    }
-  };
-
-  const clearPlacesApiKey = () => {
-    setPlacesApiKey('');
-    removeStoredPlacesApiKey();
-  };
-
   return {
     mode,
     setMode,
-    placesApiKey,
-    setPlacesApiKey: updatePlacesApiKey,
-    savePlacesKeyInBrowser,
-    setSavePlacesKeyInBrowser: toggleSavePlacesKeyInBrowser,
-    clearPlacesApiKey,
-    placesQuery,
-    setPlacesQuery,
-    placesLocation,
-    setPlacesLocation,
     urlInput,
     setUrlInput,
     htmlInput,
@@ -689,6 +597,7 @@ export function useDirectoryImporter(
     snapshotSource,
     setSnapshotSource,
     uploadedFilesCount: uploadedSnapshots.length,
+    uploadedFileNames: uploadedSnapshots.map((s) => s.name),
     locale,
     setLocale,
     extractionConfig,
@@ -717,10 +626,11 @@ export function useDirectoryImporter(
     editingId,
     editDraft,
     setEditDraft,
-    handleSearchPlaces,
     handleImportFromUrl,
     handleParseSnapshot,
     handleHtmlFileUpload,
+    handleHtmlFileDrop,
+    clearUploadedFiles,
     handleDeleteRow,
     handleMergeClick,
     handleSaveToD1,
@@ -783,27 +693,13 @@ export function useDirectoryImporter(
       setPendingConfirmation(null);
       setStatusBanner(null);
     },
-    switchFromUrlToPlaces: (blockedUrl?: string) => {
-      const hint = extractSearchHintFromUrl(blockedUrl || urlInput);
-      if (hint.query) setPlacesQuery(hint.query);
-      if (hint.location) setPlacesLocation(hint.location);
-      setMode('places');
-      setStatusBanner({
-        tone: 'info',
-        title: 'Switched to Live Places Search (API)',
-        detail:
-          hint.query || hint.location
-            ? `Pre-filled "${hint.query || placesQuery}"${hint.location ? ` in "${hint.location}"` : ''} from your URL. Paste a Google Places API Key and click Search Live Leads.`
-            : 'Paste a Google Places API Key and click Search Live Leads.',
-      });
-    },
     switchToSnapshotHtml: () => {
       setMode('snapshot');
       setStatusBanner({
         tone: 'info',
         title: 'Switched to Paste / Upload Saved HTML',
         detail:
-          'Press Ctrl+S (Cmd+S on Mac) in your open directory browser tab to save as .html, then upload or paste it below.',
+          'Press Ctrl+S (Cmd+S on Mac) in your open directory browser tab to save the page as .html, then upload or drop it below.',
       });
     },
     downloadSelectedExcel: () => {
