@@ -50,6 +50,7 @@ interface ImporterSourceControlsProps {
   onParseSnapshot: () => void;
   onLoadSaved: () => void;
   configPanel: React.ReactNode;
+  workerHealthBadge?: React.ReactNode;
 }
 
 const LOCALE_OPTIONS: { value: LeadLocale; label: string }[] = [
@@ -64,7 +65,7 @@ export const ImporterSourceControls = ({
   locale, isProcessing, isDbBusy, hasSelectedFields,
   onModeChange, onPlacesApiKeyChange, onToggleSavePlacesKey, onClearPlacesKey, onPlacesQueryChange, onPlacesLocationChange, onUrlChange, onHtmlChange,
   onSnapshotSourceChange, onLocaleChange, onUploadHtml, onSearchPlaces, onFetchUrl,
-  onParseSnapshot, onLoadSaved, configPanel,
+  onParseSnapshot, onLoadSaved, configPanel, workerHealthBadge,
 }: ImporterSourceControlsProps) => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [showPlacesKey, setShowPlacesKey] = useState(false);
@@ -337,6 +338,7 @@ export const ImporterSourceControls = ({
           <span className="inline-flex items-center gap-1.5 bg-[#0B0F14] border border-[#2A3138] px-3 py-1.5 rounded-lg">
             Min Delay: <strong className="text-slate-200">2.0s / host</strong>
           </span>
+          {workerHealthBadge}
         </div>
 
         <div className="flex flex-col sm:flex-row gap-3 w-full sm:w-auto">

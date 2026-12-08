@@ -1,5 +1,7 @@
+import { useEffect, useState } from 'react';
 import type { ProfileRecord } from '../profileGenerator.ts';
 import type { DirectoryLead } from './types.ts';
+import { getDirectoryApiBaseUrl } from './apiConfig.ts';
 import { TiltCard3D } from '../components/ui/TiltCard3D.tsx';
 import { ExtractionConfigPanel } from './ExtractionConfigPanel.tsx';
 import { ExportActionBar } from './ExportActionBar.tsx';
@@ -24,6 +26,88 @@ export const DirectoryImporterTab = ({
   onMergeLeads,
 }: DirectoryImporterTabProps) => {
   const state = useDirectoryImporter(activeProfiles, outputFileName, onMergeLeads);
+  const [workerHealth, setWorkerHealth] = useState<
+    'checking' | 'ready' | 'd1-offline' | 'unreachable'
+  >('checking');
+
+  const apiBaseUrl = getDirectoryApiBaseUrl();
+  const healthUrl = `${apiBaseUrl}/api/directory-importer/health`;
+  const displayHealthUrl =
+    apiBaseUrl || (typeof window !== 'undefined' ? `${window.location.origin}${healthUrl}` : healthUrl);
+
+  useEffect(() => {
+    let active = true;
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), 8000);
+
+    fetch(healthUrl, {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+      signal: controller.signal,
+    })
+      .then(async (res) => {
+        if (!res.ok) {
+          if (active) setWorkerHealth('unreachable');
+          return;
+        }
+        const data = (await res.json()) as { ok?: boolean; d1Connected?: boolean };
+        if (!active) return;
+        if (!data?.ok) {
+          setWorkerHealth('unreachable');
+        } else if (data.d1Connected) {
+          setWorkerHealth('ready');
+        } else {
+          setWorkerHealth('d1-offline');
+        }
+      })
+      .catch(() => {
+        if (active) setWorkerHealth('unreachable');
+      })
+      .finally(() => {
+        window.clearTimeout(timer);
+      });
+
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [healthUrl]);
+
+  const workerHealthBadge =
+    workerHealth === 'ready' ? (
+      <span
+        title={`Worker endpoint: ${displayHealthUrl}`}
+        className="inline-flex items-center gap-1.5 bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 px-3 py-1.5 rounded-lg font-medium"
+      >
+        <span className="w-2 h-2 rounded-full bg-emerald-400" aria-hidden="true" />
+        Worker: Online · D1 Ready
+      </span>
+    ) : workerHealth === 'd1-offline' ? (
+      <span
+        title={`Worker endpoint reachable (${displayHealthUrl}), but D1 binding is offline`}
+        className="inline-flex items-center gap-1.5 bg-amber-500/10 border border-amber-500/30 text-amber-300 px-3 py-1.5 rounded-lg font-medium"
+      >
+        <span className="w-2 h-2 rounded-full bg-amber-400" aria-hidden="true" />
+        Worker: Online · D1 Offline
+      </span>
+    ) : workerHealth === 'unreachable' ? (
+      <span
+        title={`Unreachable Worker endpoint: ${displayHealthUrl}`}
+        className="inline-flex items-center gap-1.5 bg-red-500/10 border border-red-500/30 text-red-300 px-3 py-1.5 rounded-lg font-medium"
+      >
+        <span className="w-2 h-2 rounded-full bg-red-400" aria-hidden="true" />
+        Worker: Unreachable
+      </span>
+    ) : (
+      <span
+        title={`Checking Worker endpoint: ${displayHealthUrl}`}
+        className="inline-flex items-center gap-1.5 bg-[#0B0F14] border border-[#2A3138] text-slate-400 px-3 py-1.5 rounded-lg"
+      >
+        <span className="w-2 h-2 rounded-full bg-slate-500 animate-pulse" aria-hidden="true" />
+        Worker: Checking...
+      </span>
+    );
 
   return (
     <TiltCard3D className="bg-[#141A21]/95 border border-[#2A3138] rounded-2xl p-4 sm:p-6 md:p-8 space-y-6 shadow-2xl overflow-hidden">
@@ -64,6 +148,7 @@ export const DirectoryImporterTab = ({
             onToggleEnrich={state.setEnrichFromWebsite}
           />
         }
+        workerHealthBadge={workerHealthBadge}
       />
 
       {state.pendingConfirmation && (

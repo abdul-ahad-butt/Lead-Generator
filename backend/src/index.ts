@@ -27,13 +27,18 @@ function resolveAllowedCorsOrigin(origin: string | undefined): string | null {
 
 function withCorsHeaders(res: Response, origin: string | undefined): Response {
   const allowedOrigin = resolveAllowedCorsOrigin(origin)
-  if (allowedOrigin) {
-    res.headers.set('Access-Control-Allow-Origin', allowedOrigin)
-    res.headers.set('Vary', 'Origin')
-    res.headers.set('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS')
-    res.headers.set('Access-Control-Allow-Headers', 'Content-Type, Accept, X-Google-Places-Key')
-  }
-  return res
+  if (!allowedOrigin) return res
+  const headers = new Headers(res.headers)
+  headers.set('Access-Control-Allow-Origin', allowedOrigin)
+  headers.set('Vary', 'Origin')
+  headers.set('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS')
+  headers.set('Access-Control-Allow-Headers', 'Content-Type, Accept, X-Google-Places-Key')
+  headers.set('Access-Control-Max-Age', '86400')
+  return new Response(res.body, {
+    status: res.status,
+    statusText: res.statusText,
+    headers,
+  })
 }
 
 app.use(
@@ -278,4 +283,29 @@ app.onError((err, c) => {
   )
 })
 
-export default app
+export default {
+  async fetch(
+    request: Request,
+    env: DirectoryImporterBindings,
+    ctx: ExecutionContext
+  ): Promise<Response> {
+    const origin = request.headers.get('origin') ?? undefined
+    if (request.method.toUpperCase() === 'OPTIONS') {
+      return withCorsHeaders(new Response(null, { status: 204 }), origin)
+    }
+
+    try {
+      const response = await app.fetch(request, env, ctx)
+      return withCorsHeaders(response, origin)
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Internal server error'
+      return withCorsHeaders(
+        new Response(JSON.stringify({ ok: false, error: message }), {
+          status: 500,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+        origin
+      )
+    }
+  },
+}

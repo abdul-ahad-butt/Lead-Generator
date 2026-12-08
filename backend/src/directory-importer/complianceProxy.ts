@@ -14,6 +14,7 @@ import { searchGooglePlacesLeads } from './googlePlaces'
 const IMPORTER_USER_AGENT = 'LeadGenerator-Importer/1.0'
 const MIN_POLITE_DELAY_MS = 2000
 const ROBOTS_TTL_MS = 15 * 60 * 1000
+const UPSTREAM_FETCH_TIMEOUT_MS = 15_000
 const MAX_REDIRECTS = 5
 const MAX_RETRIES = 2
 const MAX_BODY_BYTES = 5 * 1024 * 1024
@@ -284,14 +285,33 @@ async function fetchWithBackoff(
   const warnings: string[] = []
   for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
     await politeWait(db, origin, host, delayMs)
-    const response = await fetch(url, {
-      method: 'GET',
-      redirect: 'manual',
-      headers: {
-        'User-Agent': IMPORTER_USER_AGENT,
-        Accept: 'text/html,application/xhtml+xml,application/ld+json,text/plain;q=0.8',
-      },
-    })
+    let response: Response
+    try {
+      response = await fetch(url, {
+        method: 'GET',
+        redirect: 'manual',
+        signal: AbortSignal.timeout(UPSTREAM_FETCH_TIMEOUT_MS),
+        headers: {
+          'User-Agent': IMPORTER_USER_AGENT,
+          Accept: 'text/html,application/xhtml+xml,application/ld+json,text/plain;q=0.8',
+        },
+      })
+    } catch (err) {
+      const reason =
+        err instanceof Error
+          ? err.name === 'TimeoutError' || err.name === 'AbortError'
+            ? `Timed out after ${UPSTREAM_FETCH_TIMEOUT_MS / 1000}s`
+            : err.message
+          : 'Network or TLS failure'
+      if (attempt === MAX_RETRIES) {
+        return { warnings, error: `Upstream request failed for ${host}: ${reason}.` }
+      }
+      const waitMs = Math.min(delayMs * 2 ** (attempt + 1), 15_000)
+      warnings.push(`Request attempt ${attempt + 1} failed (${reason}); retrying cleanly.`)
+      await sleep(waitMs)
+      continue
+    }
+
     if (response.status === 429 || response.status === 503) {
       if (attempt === MAX_RETRIES) {
         return { response, warnings, error: `HTTP ${response.status} after ${MAX_RETRIES + 1} attempts.` }
@@ -323,9 +343,20 @@ directoryImporterRoutes.get('/leads', async (c) => {
       503
     )
   }
-  const rawLimit = Number(c.req.query('limit') ?? '100')
-  const leads = await listSavedLeads(db, rawLimit)
-  return c.json({ ok: true, leads })
+  try {
+    const rawLimit = Number(c.req.query('limit') ?? '100')
+    const leads = await listSavedLeads(db, rawLimit)
+    return c.json({ ok: true, leads })
+  } catch (err) {
+    return c.json(
+      {
+        ok: false,
+        error: err instanceof Error ? err.message : 'Failed to query D1 saved leads.',
+        leads: [],
+      },
+      503
+    )
+  }
 })
 
 directoryImporterRoutes.post('/leads/save', async (c) => {
@@ -348,8 +379,18 @@ directoryImporterRoutes.post('/leads/save', async (c) => {
     return c.json({ ok: false, error: 'Request body must include a "leads" array.' }, 400)
   }
 
-  const result = await saveDirectoryLeads(db, body.leads)
-  return c.json({ ok: true, ...result })
+  try {
+    const result = await saveDirectoryLeads(db, body.leads)
+    return c.json({ ok: true, ...result })
+  } catch (err) {
+    return c.json(
+      {
+        ok: false,
+        error: err instanceof Error ? err.message : 'Failed to save leads to D1.',
+      },
+      503
+    )
+  }
 })
 
 directoryImporterRoutes.delete('/leads/:id', async (c) => {
@@ -360,9 +401,19 @@ directoryImporterRoutes.delete('/leads/:id', async (c) => {
       503
     )
   }
-  const id = c.req.param('id')
-  const result = await deleteSavedLead(db, id)
-  return c.json({ ok: true, ...result })
+  try {
+    const id = c.req.param('id')
+    const result = await deleteSavedLead(db, id)
+    return c.json({ ok: true, ...result })
+  } catch (err) {
+    return c.json(
+      {
+        ok: false,
+        error: err instanceof Error ? err.message : 'Failed to delete lead from D1.',
+      },
+      503
+    )
+  }
 })
 
 directoryImporterRoutes.post('/places-search', async (c) => {
@@ -535,7 +586,12 @@ directoryImporterRoutes.post('/fetch', async (c) => {
           }
         }
       } else {
-        const text = await robotsRes.response.text()
+        let text = ''
+        try {
+          text = await robotsRes.response.text()
+        } catch {
+          text = ''
+        }
         const fetchedAt = Date.now()
         const groups = parseRobotsTxt(text)
         const preEval = evaluateRobots(groups, pathAndQuery)
@@ -609,19 +665,21 @@ directoryImporterRoutes.post('/fetch', async (c) => {
     )
     warnings.push(...pageRes.warnings)
     if (pageRes.error || !pageRes.response) {
-      return c.json(
-        {
+      const errStatus = pageRes.response?.status && pageRes.response.status >= 400 ? pageRes.response.status : 502
+      return new Response(
+        JSON.stringify({
           ok: false,
-          status: pageRes.response?.status ?? 502,
+          status: errStatus,
           finalUrl: currentUrl.toString(),
           contentType: '',
           html: '',
           robotsAllowed: true,
+          robotsStatus: 'allowed',
           crawlDelayMs: effectiveDelay,
           warnings,
           error: pageRes.error ?? 'Network failure.',
-        },
-        502
+        }),
+        { status: errStatus, headers: { 'Content-Type': 'application/json' } }
       )
     }
 
@@ -636,6 +694,7 @@ directoryImporterRoutes.post('/fetch', async (c) => {
             contentType: '',
             html: '',
             robotsAllowed: true,
+            robotsStatus: 'allowed',
             crawlDelayMs: effectiveDelay,
             warnings,
             error: 'Redirect limit exceeded or missing Location header.',
@@ -643,7 +702,27 @@ directoryImporterRoutes.post('/fetch', async (c) => {
           508
         )
       }
-      validation = validateUrl(new URL(loc, currentUrl).toString())
+      let resolvedRedirect: string
+      try {
+        resolvedRedirect = new URL(loc, currentUrl).toString()
+      } catch {
+        return c.json(
+          {
+            ok: false,
+            status: 502,
+            finalUrl: currentUrl.toString(),
+            contentType: '',
+            html: '',
+            robotsAllowed: true,
+            robotsStatus: 'allowed',
+            crawlDelayMs: effectiveDelay,
+            warnings,
+            error: `Invalid redirect URL "${loc}".`,
+          },
+          502
+        )
+      }
+      validation = validateUrl(resolvedRedirect)
       if (!validation.valid || !validation.url) {
         return c.json(
           {
@@ -653,6 +732,7 @@ directoryImporterRoutes.post('/fetch', async (c) => {
             contentType: '',
             html: '',
             robotsAllowed: true,
+            robotsStatus: 'allowed',
             crawlDelayMs: effectiveDelay,
             warnings,
             error: `Redirect blocked by SSRF guard: ${validation.error}`,
@@ -666,10 +746,14 @@ directoryImporterRoutes.post('/fetch', async (c) => {
 
     const contentType = pageRes.response.headers.get('content-type') ?? ''
     if (!pageRes.response.ok) {
-      return c.json(
-        {
+      const upstreamStatus =
+        pageRes.response.status >= 400 && pageRes.response.status <= 599
+          ? pageRes.response.status
+          : 502
+      return new Response(
+        JSON.stringify({
           ok: false,
-          status: pageRes.response.status,
+          status: upstreamStatus,
           finalUrl: currentUrl.toString(),
           contentType,
           html: '',
@@ -678,12 +762,31 @@ directoryImporterRoutes.post('/fetch', async (c) => {
           crawlDelayMs: effectiveDelay,
           warnings,
           error: `Upstream HTTP ${pageRes.response.status} from ${currentUrl.hostname}. Try Live Places Search or Paste / Upload Saved HTML.`,
-        },
-        pageRes.response.status as 400
+        }),
+        { status: upstreamStatus, headers: { 'Content-Type': 'application/json' } }
       )
     }
 
-    const html = await pageRes.response.text()
+    let html = ''
+    try {
+      html = await pageRes.response.text()
+    } catch (err) {
+      return c.json(
+        {
+          ok: false,
+          status: 502,
+          finalUrl: currentUrl.toString(),
+          contentType,
+          html: '',
+          robotsAllowed: true,
+          robotsStatus: 'allowed',
+          crawlDelayMs: effectiveDelay,
+          warnings,
+          error: `Failed reading upstream response body from ${currentUrl.hostname}: ${err instanceof Error ? err.message : 'stream error'}.`,
+        },
+        502
+      )
+    }
     if (html.length > MAX_BODY_BYTES) {
       return c.json(
         {
@@ -693,6 +796,7 @@ directoryImporterRoutes.post('/fetch', async (c) => {
           contentType,
           html: '',
           robotsAllowed: true,
+          robotsStatus: 'allowed',
           crawlDelayMs: effectiveDelay,
           warnings,
           error: 'Directory page exceeds 5MB limit.',
@@ -722,6 +826,7 @@ directoryImporterRoutes.post('/fetch', async (c) => {
       contentType: '',
       html: '',
       robotsAllowed: true,
+      robotsStatus: 'allowed',
       crawlDelayMs: MIN_POLITE_DELAY_MS,
       warnings,
       error: 'Too many redirects.',

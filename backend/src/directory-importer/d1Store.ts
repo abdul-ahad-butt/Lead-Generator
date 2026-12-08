@@ -352,29 +352,33 @@ export async function getHostCompliance(
   db: D1Database,
   origin: string
 ): Promise<HostComplianceRecord | null> {
-  const row = await db
-    .prepare(
-      `SELECT origin, robots_txt, robots_fetched_at, last_request_at, crawl_delay_ms
-       FROM host_compliance_cache
-       WHERE origin = ?`
-    )
-    .bind(origin)
-    .first<{
-      origin: string
-      robots_txt: string | null
-      robots_fetched_at: number | null
-      last_request_at: number | null
-      crawl_delay_ms: number | null
-    }>()
+  try {
+    const row = await db
+      .prepare(
+        `SELECT origin, robots_txt, robots_fetched_at, last_request_at, crawl_delay_ms
+         FROM host_compliance_cache
+         WHERE origin = ?`
+      )
+      .bind(origin)
+      .first<{
+        origin: string
+        robots_txt: string | null
+        robots_fetched_at: number | null
+        last_request_at: number | null
+        crawl_delay_ms: number | null
+      }>()
 
-  if (!row) return null
+    if (!row) return null
 
-  return {
-    origin: row.origin,
-    robotsTxt: row.robots_txt,
-    robotsFetchedAt: row.robots_fetched_at,
-    lastRequestAt: row.last_request_at,
-    crawlDelayMs: row.crawl_delay_ms ?? 2000,
+    return {
+      origin: row.origin,
+      robotsTxt: row.robots_txt,
+      robotsFetchedAt: row.robots_fetched_at,
+      lastRequestAt: row.last_request_at,
+      crawlDelayMs: row.crawl_delay_ms ?? 2000,
+    }
+  } catch {
+    return null
   }
 }
 
@@ -388,23 +392,27 @@ export async function upsertHostCompliance(
     crawlDelayMs?: number | null
   }
 ): Promise<void> {
-  await db
-    .prepare(
-      `INSERT INTO host_compliance_cache (
-         origin, robots_txt, robots_fetched_at, last_request_at, crawl_delay_ms
-       ) VALUES (?, ?, ?, ?, ?)
-       ON CONFLICT(origin) DO UPDATE SET
-         robots_txt = COALESCE(excluded.robots_txt, host_compliance_cache.robots_txt),
-         robots_fetched_at = COALESCE(excluded.robots_fetched_at, host_compliance_cache.robots_fetched_at),
-         last_request_at = COALESCE(excluded.last_request_at, host_compliance_cache.last_request_at),
-         crawl_delay_ms = COALESCE(excluded.crawl_delay_ms, host_compliance_cache.crawl_delay_ms)`
-    )
-    .bind(
-      record.origin,
-      record.robotsTxt ?? null,
-      record.robotsFetchedAt ?? null,
-      record.lastRequestAt ?? null,
-      record.crawlDelayMs ?? 2000
-    )
-    .run()
+  try {
+    await db
+      .prepare(
+        `INSERT INTO host_compliance_cache (
+           origin, robots_txt, robots_fetched_at, last_request_at, crawl_delay_ms
+         ) VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT(origin) DO UPDATE SET
+           robots_txt = COALESCE(excluded.robots_txt, host_compliance_cache.robots_txt),
+           robots_fetched_at = COALESCE(excluded.robots_fetched_at, host_compliance_cache.robots_fetched_at),
+           last_request_at = COALESCE(excluded.last_request_at, host_compliance_cache.last_request_at),
+           crawl_delay_ms = COALESCE(excluded.crawl_delay_ms, host_compliance_cache.crawl_delay_ms)`
+      )
+      .bind(
+        record.origin,
+        record.robotsTxt ?? null,
+        record.robotsFetchedAt ?? null,
+        record.lastRequestAt ?? null,
+        record.crawlDelayMs ?? 2000
+      )
+      .run()
+  } catch {
+    // Gracefully degrade to in-memory compliance cache if D1 table is missing/unavailable
+  }
 }
