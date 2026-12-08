@@ -703,6 +703,7 @@ export function useDirectoryImporter(
     stopEnrichment: () => enrichAbortRef.current?.abort(),
     evaluatedLeads,
     selectedValidLeads,
+    exportTargetCount: exportTargetLeads.length,
     duplicatesSkipped,
     selectedIds,
     mergedLeadIds,
@@ -745,28 +746,56 @@ export function useDirectoryImporter(
         else next.add(id);
         return next;
       }),
-    toggleSelectAll: () => {
-      const allSelected = evaluatedLeads.every((l) => l.isDuplicate || selectedIds.has(l.id));
-      setSelectedIds(
-        allSelected
-          ? new Set()
-          : new Set(evaluatedLeads.filter((l) => !l.isDuplicate).map((l) => l.id))
+    toggleSelectAll: (targetIds?: string[]) => {
+      const pool = targetIds
+        ? evaluatedLeads.filter((l) => !l.isDuplicate && targetIds.includes(l.id))
+        : evaluatedLeads.filter((l) => !l.isDuplicate);
+      const allSelected = pool.length > 0 && pool.every((l) => selectedIds.has(l.id));
+      setSelectedIds((prev) => {
+        const next = new Set(prev);
+        if (allSelected) {
+          for (const l of pool) next.delete(l.id);
+        } else {
+          for (const l of pool) next.add(l.id);
+        }
+        return next;
+      });
+    },
+    selectFilteredLeads: (ids: string[]) =>
+      setSelectedIds((prev) => new Set([...prev, ...ids])),
+    deselectAllLeads: () => setSelectedIds(new Set()),
+    clearResults: () => {
+      enrichAbortRef.current?.abort();
+      setLeads([]);
+      setSelectedIds(new Set());
+      setDuplicatesSkipped(0);
+      setMergedSessionPhoneKeys(new Set());
+      setMergedLeadIds(new Set());
+      setEditingId(null);
+      setEditDraft(null);
+      setPendingConfirmation(null);
+      setStatusBanner(null);
+    },
+    downloadSelectedExcel: () => {
+      void exportSelectedDirectoryLeadsToExcel(
+        exportTargetLeads,
+        extractionConfig.selectedFields,
+        {
+          fileName: `${baseFileName}_directory_leads.xlsx`,
+        }
       );
     },
-    downloadSelectedExcel: () =>
-      exportSelectedDirectoryLeadsToExcel(exportTargetLeads, extractionConfig.selectedFields, {
-        fileName: `${baseFileName}_directory_leads.xlsx`,
-      }),
     downloadCsv: () =>
       exportDirectoryLeadsToCsv(
         exportTargetLeads,
         extractionConfig.selectedFields,
         `${baseFileName}_directory_leads.csv`
       ),
-    downloadCombinedExcel: () =>
-      exportCombinedWorkbookToExcel(activeProfiles, exportTargetLeads, {
+    downloadCombinedExcel: () => {
+      void exportCombinedWorkbookToExcel(activeProfiles, exportTargetLeads, {
         fileName: `${baseFileName}_combined.xlsx`,
         selectedFields: extractionConfig.selectedFields,
-      }),
+      });
+    },
   };
 }

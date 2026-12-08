@@ -95,8 +95,85 @@ export function computeLeadDedupeKey(lead: DirectoryLeadInput): string {
   return `anon:${crypto.randomUUID()}`
 }
 
+const EXTRA_LEAD_COLUMNS = [
+  "ALTER TABLE directory_leads ADD COLUMN contact_role TEXT DEFAULT ''",
+  "ALTER TABLE directory_leads ADD COLUMN practice_areas TEXT DEFAULT ''",
+  "ALTER TABLE directory_leads ADD COLUMN website TEXT DEFAULT ''",
+  "ALTER TABLE directory_leads ADD COLUMN hours_or_notes TEXT DEFAULT ''",
+]
+
+let schemaReady = false
+let schemaInitPromise: Promise<void> | null = null
+
+export async function ensureDirectoryImporterSchema(db: D1Database): Promise<void> {
+  if (schemaReady) return
+  if (schemaInitPromise) {
+    await schemaInitPromise
+    return
+  }
+
+  schemaInitPromise = (async () => {
+    await db
+      .prepare(
+        `CREATE TABLE IF NOT EXISTS directory_leads (
+          id TEXT PRIMARY KEY,
+          dedupe_key TEXT UNIQUE NOT NULL,
+          full_name TEXT NOT NULL,
+          company_or_firm TEXT,
+          contact_role TEXT DEFAULT '',
+          phone TEXT,
+          practice_areas TEXT DEFAULT '',
+          email TEXT,
+          address TEXT,
+          website TEXT DEFAULT '',
+          hours_or_notes TEXT DEFAULT '',
+          locale TEXT DEFAULT 'auto',
+          source_url TEXT,
+          created_at TEXT DEFAULT (datetime('now'))
+        )`
+      )
+      .run()
+
+    await db
+      .prepare(
+        `CREATE INDEX IF NOT EXISTS idx_directory_leads_created_at
+         ON directory_leads (created_at DESC)`
+      )
+      .run()
+
+    await db
+      .prepare(
+        `CREATE TABLE IF NOT EXISTS host_compliance_cache (
+          origin TEXT PRIMARY KEY,
+          robots_txt TEXT,
+          robots_fetched_at INTEGER,
+          last_request_at INTEGER,
+          crawl_delay_ms INTEGER DEFAULT 2000
+        )`
+      )
+      .run()
+
+    for (const alterSql of EXTRA_LEAD_COLUMNS) {
+      try {
+        await db.prepare(alterSql).run()
+      } catch {
+        // Ignore duplicate column error if schema already contains this column
+      }
+    }
+
+    schemaReady = true
+  })()
+
+  try {
+    await schemaInitPromise
+  } finally {
+    schemaInitPromise = null
+  }
+}
+
 export async function checkD1Health(db: D1Database): Promise<boolean> {
   try {
+    await ensureDirectoryImporterSchema(db)
     const row = await db.prepare('SELECT 1 AS ok').first<{ ok: number }>()
     return row?.ok === 1
   } catch {
@@ -108,6 +185,7 @@ export async function listSavedLeads(
   db: D1Database,
   limit: number = 100
 ): Promise<SavedDirectoryLead[]> {
+  await ensureDirectoryImporterSchema(db)
   const safeLimit = Math.max(1, Math.min(500, Math.floor(limit) || 100))
 
   try {
@@ -198,6 +276,7 @@ export async function saveDirectoryLeads(
   db: D1Database,
   leads: DirectoryLeadInput[]
 ): Promise<{ savedCount: number; skippedCount: number; savedLeads: SavedDirectoryLead[] }> {
+  await ensureDirectoryImporterSchema(db)
   const normalized = leads
     .map((lead) => {
       const fullName = cleanText(lead.fullName)
@@ -337,6 +416,7 @@ export async function deleteSavedLead(
   db: D1Database,
   id: string
 ): Promise<{ deleted: boolean }> {
+  await ensureDirectoryImporterSchema(db)
   const cleanId = cleanText(id)
   if (!cleanId) return { deleted: false }
 
@@ -353,6 +433,7 @@ export async function getHostCompliance(
   origin: string
 ): Promise<HostComplianceRecord | null> {
   try {
+    await ensureDirectoryImporterSchema(db)
     const row = await db
       .prepare(
         `SELECT origin, robots_txt, robots_fetched_at, last_request_at, crawl_delay_ms
@@ -393,6 +474,7 @@ export async function upsertHostCompliance(
   }
 ): Promise<void> {
   try {
+    await ensureDirectoryImporterSchema(db)
     await db
       .prepare(
         `INSERT INTO host_compliance_cache (

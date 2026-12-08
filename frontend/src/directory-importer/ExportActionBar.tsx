@@ -12,6 +12,7 @@ import {
 
 interface ExportActionBarProps {
   hasSelectedFields: boolean;
+  exportCount: number;
   isDbBusy: boolean;
   sheetsToast: string | null;
   onDownloadExcel: () => void;
@@ -25,6 +26,7 @@ interface ExportActionBarProps {
 
 export const ExportActionBar = ({
   hasSelectedFields,
+  exportCount,
   isDbBusy,
   sheetsToast,
   onDownloadExcel,
@@ -41,34 +43,34 @@ export const ExportActionBar = ({
         {/* Primary CTA: Selected Columns Excel */}
         <button
           type="button"
-          disabled={!hasSelectedFields}
+          disabled={!hasSelectedFields || exportCount === 0}
           onClick={onDownloadExcel}
           className="min-h-[44px] px-4 py-2.5 rounded-xl bg-[#00ff9d] hover:bg-[#00e68e] disabled:opacity-45 text-[#0B0F14] text-xs sm:text-sm font-extrabold flex items-center justify-center gap-2 transition-colors shadow-[0_0_16px_rgba(0,255,157,0.22)] whitespace-nowrap w-full sm:w-auto"
         >
           <FileSpreadsheet size={16} />
-          Download Excel (.xlsx)
+          Download Excel ({exportCount})
         </button>
 
         {/* Secondary CTA: One-Click Google Sheets */}
         <button
           type="button"
-          disabled={!hasSelectedFields}
+          disabled={!hasSelectedFields || exportCount === 0}
           onClick={onOpenGoogleSheets}
           className="min-h-[44px] px-4 py-2.5 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 disabled:opacity-45 border border-emerald-400/45 text-emerald-300 text-xs sm:text-sm font-bold flex items-center justify-center gap-2 transition-colors whitespace-nowrap w-full sm:w-auto"
         >
           <Table2 size={16} />
-          Open in Google Sheets
+          Open in Google Sheets ({exportCount})
         </button>
 
         {/* CSV Export */}
         <button
           type="button"
-          disabled={!hasSelectedFields}
+          disabled={!hasSelectedFields || exportCount === 0}
           onClick={onDownloadCsv}
           className="min-h-[44px] px-4 py-2.5 rounded-xl bg-[#141A21] hover:bg-[#1c242d] disabled:opacity-45 border border-[#2A3138] text-slate-200 text-xs sm:text-sm font-bold flex items-center justify-center gap-2 transition-colors whitespace-nowrap w-full sm:w-auto"
         >
           <FileText size={16} className="text-[#00ff9d]" />
-          Download CSV (.csv)
+          Download CSV ({exportCount})
         </button>
 
         {/* Combined Workbook */}

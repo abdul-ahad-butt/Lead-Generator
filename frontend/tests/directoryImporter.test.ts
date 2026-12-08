@@ -364,7 +364,7 @@ describe('Compliant Directory Lead Importer', () => {
     assert.equal(result.duplicatesSkipped, 3);
   });
 
-  it('builds and verifies a combined .xlsx workbook with US profiles + 5 fixture leads (1 duplicate)', () => {
+  it('builds and verifies a combined .xlsx workbook with US profiles + 5 fixture leads (1 duplicate)', async () => {
     const activeUsProfiles: ProfileRecord[] = [
       {
         rawPhone: '3035550100',
@@ -401,7 +401,7 @@ describe('Compliant Directory Lead Importer', () => {
     assert.equal(parsed.duplicatesSkipped, 1);
     assert.equal(parsed.leads.length, 4);
 
-    const wb = buildCombinedWorkbook(activeUsProfiles, parsed.leads);
+    const wb = await buildCombinedWorkbook(activeUsProfiles, parsed.leads);
     const tmpXlsxPath = join(__dirname, 'tmp-combined-verify.xlsx');
 
     try {
@@ -667,7 +667,7 @@ describe('Compliant Directory Lead Importer', () => {
     );
   });
 
-  it('exports dynamic selected-column .xlsx with string phone cells, UTF-8 CSV, and Google Sheets TSV', () => {
+  it('exports dynamic selected-column .xlsx with string phone cells, UTF-8 CSV, and Google Sheets TSV', async () => {
     const parsed = parseDirectoryHtml(SAMPLE_HTML, {
       locale: 'auto',
       sourceUrl: 'https://directory.example.org/fixture',
@@ -680,7 +680,7 @@ describe('Compliant Directory Lead Importer', () => {
     ];
 
     // 1. Selected-column .xlsx with Google Sheets-safe text cells (t === 's')
-    const wb = buildSelectedDirectoryWorkbook(parsed.leads, selectedFields);
+    const wb = await buildSelectedDirectoryWorkbook(parsed.leads, selectedFields);
     const xlsxBuffer = XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' }) as Buffer;
     const reopened = XLSX.read(xlsxBuffer, { type: 'buffer', cellNF: true });
     const ws = reopened.Sheets['Directory Leads'];
@@ -718,7 +718,7 @@ describe('Compliant Directory Lead Importer', () => {
     assert.ok(tsvLines.some((line) => line.includes('+34 912 345 678')));
 
     // 4. Full 10-column .xlsx header order check
-    const fullWb = buildSelectedDirectoryWorkbook(parsed.leads, [
+    const fullWb = await buildSelectedDirectoryWorkbook(parsed.leads, [
       'companyOrFirm',
       'contactRole',
       'fullName',
@@ -973,7 +973,7 @@ describe('Compliant Directory Lead Importer', () => {
       sourceType: 'url',
     };
 
-    const wb = buildSelectedDirectoryWorkbook([partialLead], [
+    const wb = await buildSelectedDirectoryWorkbook([partialLead], [
       'companyOrFirm',
       'fullName',
       'phone',

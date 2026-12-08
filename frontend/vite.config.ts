@@ -126,4 +126,32 @@ export default defineConfig({
     tailwindcss(),
     directoryImporterDevProxy(),
   ],
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (!id.includes('node_modules')) return;
+          if (id.includes('/node_modules/xlsx/') || id.includes('\\node_modules\\xlsx\\')) {
+            return 'vendor-xlsx';
+          }
+          if (
+            id.includes('/node_modules/framer-motion/') ||
+            id.includes('\\node_modules\\framer-motion\\') ||
+            id.includes('/node_modules/motion-dom/') ||
+            id.includes('\\node_modules\\motion-dom\\') ||
+            id.includes('/node_modules/motion-utils/') ||
+            id.includes('\\node_modules\\motion-utils\\')
+          ) {
+            return 'vendor-motion';
+          }
+          if (
+            id.includes('/node_modules/lucide-react/') ||
+            id.includes('\\node_modules\\lucide-react\\')
+          ) {
+            return 'vendor-lucide';
+          }
+        },
+      },
+    },
+  },
 })

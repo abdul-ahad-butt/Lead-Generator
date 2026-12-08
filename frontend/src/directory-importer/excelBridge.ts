@@ -1,8 +1,15 @@
-import * as XLSX from 'xlsx';
+import type * as XLSXTypes from 'xlsx';
 import { exportProfilesToExcel, type ExportOptions } from '../excelExporter.ts';
 import type { ProfileRecord } from '../profileGenerator.ts';
 import type { DirectoryLead, ExtractableField } from './types.ts';
 import { getProfilePhoneKeys, normalizeWhitespace } from './deduplicator.ts';
+
+type XlsxNamespace = typeof XLSXTypes;
+
+async function loadXlsx(): Promise<XlsxNamespace> {
+  const mod = (await import('xlsx')) as XlsxNamespace & { default?: XlsxNamespace };
+  return mod.utils ? mod : (mod.default ?? mod);
+}
 
 export interface CombinedExportOptions {
   fileName?: string;
@@ -35,7 +42,7 @@ export const DIRECTORY_FIELD_ORDER: DirectoryFieldDescriptor[] = [
   { key: 'sourceUrl', label: 'Source URL' },
 ];
 
-type FreezeExtendedWorksheet = XLSX.WorkSheet & {
+type FreezeExtendedWorksheet = XLSXTypes.WorkSheet & {
   '!freeze'?: { xSplit: number; ySplit: number };
   '!views'?: Array<{ state: string; xSplit: number; ySplit: number }>;
 };
@@ -199,6 +206,7 @@ function resolveSelectedDescriptors(
 }
 
 function buildTextCellSheet(
+  XLSX: XlsxNamespace,
   headers: string[],
   dataRows: string[][],
   clampWidths: boolean
@@ -238,7 +246,7 @@ function buildTextCellSheet(
   return worksheet;
 }
 
-function autoFitColumns(rows: Record<string, string>[]): XLSX.ColInfo[] {
+function autoFitColumns(rows: Record<string, string>[]): XLSXTypes.ColInfo[] {
   if (rows.length === 0) return [];
   const headers = Object.keys(rows[0]);
   return headers.map((header) => {
@@ -278,11 +286,12 @@ export function exportExistingProfilesUnchanged(
 /**
  * Builds an Excel workbook containing only selected directory lead fields with Google Sheets-safe text cells.
  */
-export function buildSelectedDirectoryWorkbook(
+export async function buildSelectedDirectoryWorkbook(
   directoryLeads: DirectoryLead[],
   selectedFields: ExtractableField[],
   options: SelectedExcelExportOptions = {}
-): XLSX.WorkBook {
+): Promise<XLSXTypes.WorkBook> {
+  const XLSX = await loadXlsx();
   const { sheetName = 'Directory Leads' } = options;
   const descriptors = resolveSelectedDescriptors(selectedFields);
   const headers = descriptors.map((d) => d.label);
@@ -290,19 +299,20 @@ export function buildSelectedDirectoryWorkbook(
     descriptors.map((d) => formatExportCellValue(lead[d.key]))
   );
 
-  const worksheet = buildTextCellSheet(headers, rows, true);
+  const worksheet = buildTextCellSheet(XLSX, headers, rows, true);
   const workbook = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(workbook, worksheet, sheetName);
   return workbook;
 }
 
-export function exportSelectedDirectoryLeadsToExcel(
+export async function exportSelectedDirectoryLeadsToExcel(
   directoryLeads: DirectoryLead[],
   selectedFields: ExtractableField[],
   options: SelectedExcelExportOptions = {}
-): void {
+): Promise<void> {
   if (directoryLeads.length === 0) return;
-  const workbook = buildSelectedDirectoryWorkbook(directoryLeads, selectedFields, options);
+  const XLSX = await loadXlsx();
+  const workbook = await buildSelectedDirectoryWorkbook(directoryLeads, selectedFields, options);
   const rawName = options.fileName?.trim() || 'directory_leads.xlsx';
   const safeFileName = rawName.endsWith('.xlsx') ? rawName : `${rawName}.xlsx`;
   XLSX.writeFile(workbook, safeFileName);
@@ -411,11 +421,12 @@ export async function copyLeadsForGoogleSheets(
 /**
  * Builds an Excel workbook combining existing generated US profiles and/or imported directory leads.
  */
-export function buildCombinedWorkbook(
+export async function buildCombinedWorkbook(
   profiles: ProfileRecord[],
   directoryLeads: DirectoryLead[],
   options: CombinedExportOptions = {}
-): XLSX.WorkBook {
+): Promise<XLSXTypes.WorkBook> {
+  const XLSX = await loadXlsx();
   const {
     profilesSheetName = 'Profiles',
     directorySheetName = 'Directory Leads',
@@ -447,24 +458,25 @@ export function buildCombinedWorkbook(
       lead.locale,
       lead.isDuplicate ? 'Duplicate' : lead.isValid !== false ? '✓ Valid' : 'Needs Review',
     ]);
-    const dirSheet = buildTextCellSheet(headers, rows, true);
+    const dirSheet = buildTextCellSheet(XLSX, headers, rows, true);
     XLSX.utils.book_append_sheet(workbook, dirSheet, directorySheetName);
   }
 
   return workbook;
 }
 
-export function exportCombinedWorkbookToExcel(
+export async function exportCombinedWorkbookToExcel(
   profiles: ProfileRecord[],
   directoryLeads: DirectoryLead[],
   options: CombinedExportOptions = {}
-): void {
+): Promise<void> {
   if (profiles.length === 0 && directoryLeads.length === 0) {
     console.warn('Combined export canceled: no active or directory leads to export.');
     return;
   }
 
-  const workbook = buildCombinedWorkbook(profiles, directoryLeads, options);
+  const XLSX = await loadXlsx();
+  const workbook = await buildCombinedWorkbook(profiles, directoryLeads, options);
   const rawName = options.fileName?.trim() || 'combined_leads.xlsx';
   const safeFileName = rawName.endsWith('.xlsx') ? rawName : `${rawName}.xlsx`;
 

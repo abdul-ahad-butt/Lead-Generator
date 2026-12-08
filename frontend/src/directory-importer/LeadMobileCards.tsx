@@ -52,7 +52,12 @@ export const LeadMobileCards = ({
         </label>
       </div>
 
-      {leads.map((lead) => {
+      {leads.length === 0 ? (
+        <div className="rounded-xl border border-[#2A3138] bg-[#0B0F14] p-6 text-center text-xs text-slate-400">
+          No extracted leads match your current search or filter.
+        </div>
+      ) : (
+        leads.map((lead) => {
         const isEditing = editingId === lead.id && editDraft !== null;
         const isMerged = mergedLeadIds.has(lead.id);
 
@@ -140,7 +145,8 @@ export const LeadMobileCards = ({
             </div>
           </div>
         );
-      })}
+      })
+      )}
     </div>
   );
 };

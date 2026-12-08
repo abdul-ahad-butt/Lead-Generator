@@ -1,11 +1,14 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { RefreshCw } from 'lucide-react';
 import type { ProfileRecord } from '../profileGenerator.ts';
 import type { DirectoryLead } from './types.ts';
 import { getDirectoryApiBaseUrl } from './apiConfig.ts';
 import { TiltCard3D } from '../components/ui/TiltCard3D.tsx';
+import { EmptyImporterGuide } from './EmptyImporterGuide.tsx';
 import { ExtractionConfigPanel } from './ExtractionConfigPanel.tsx';
 import { ExportActionBar } from './ExportActionBar.tsx';
 import { ImporterSourceControls } from './ImporterSourceControls.tsx';
+import { LeadFilterBar, type LeadQuickFilter } from './LeadFilterBar.tsx';
 import { LeadPreviewList } from './LeadPreviewList.tsx';
 import {
   EnrichmentProgressBar,
@@ -29,84 +32,148 @@ export const DirectoryImporterTab = ({
   const [workerHealth, setWorkerHealth] = useState<
     'checking' | 'ready' | 'd1-offline' | 'unreachable'
   >('checking');
+  const [isRefreshingHealth, setIsRefreshingHealth] = useState<boolean>(false);
+  const [searchQuery, setSearchQuery] = useState<string>('');
+  const [quickFilter, setQuickFilter] = useState<LeadQuickFilter>('all');
+  const healthAbortRef = useRef<AbortController | null>(null);
 
   const apiBaseUrl = getDirectoryApiBaseUrl();
   const healthUrl = `${apiBaseUrl}/api/directory-importer/health`;
   const displayHealthUrl =
     apiBaseUrl || (typeof window !== 'undefined' ? `${window.location.origin}${healthUrl}` : healthUrl);
 
-  useEffect(() => {
-    let active = true;
+  const pingWorkerHealth = useCallback(async () => {
+    healthAbortRef.current?.abort();
     const controller = new AbortController();
+    healthAbortRef.current = controller;
+    setIsRefreshingHealth(true);
     const timer = window.setTimeout(() => controller.abort(), 8000);
 
-    fetch(healthUrl, {
-      method: 'GET',
-      headers: { Accept: 'application/json' },
-      signal: controller.signal,
-    })
-      .then(async (res) => {
-        if (!res.ok) {
-          if (active) setWorkerHealth('unreachable');
-          return;
-        }
-        const data = (await res.json()) as { ok?: boolean; d1Connected?: boolean };
-        if (!active) return;
-        if (!data?.ok) {
-          setWorkerHealth('unreachable');
-        } else if (data.d1Connected) {
-          setWorkerHealth('ready');
-        } else {
-          setWorkerHealth('d1-offline');
-        }
-      })
-      .catch(() => {
-        if (active) setWorkerHealth('unreachable');
-      })
-      .finally(() => {
-        window.clearTimeout(timer);
+    try {
+      const res = await fetch(healthUrl, {
+        method: 'GET',
+        headers: { Accept: 'application/json' },
+        signal: controller.signal,
       });
-
-    return () => {
-      active = false;
+      if (!res.ok) {
+        setWorkerHealth('unreachable');
+        return;
+      }
+      const data = (await res.json()) as { ok?: boolean; d1Connected?: boolean };
+      if (!data?.ok) {
+        setWorkerHealth('unreachable');
+      } else if (data.d1Connected) {
+        setWorkerHealth('ready');
+      } else {
+        setWorkerHealth('d1-offline');
+      }
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError' && controller !== healthAbortRef.current) {
+        return;
+      }
+      setWorkerHealth('unreachable');
+    } finally {
       window.clearTimeout(timer);
-      controller.abort();
-    };
+      if (healthAbortRef.current === controller) {
+        setIsRefreshingHealth(false);
+      }
+    }
   }, [healthUrl]);
+
+  useEffect(() => {
+    void pingWorkerHealth();
+    return () => {
+      healthAbortRef.current?.abort();
+    };
+  }, [pingWorkerHealth]);
+
+  const leadStats = useMemo(() => {
+    let emailCount = 0;
+    let phoneCount = 0;
+    let websiteCount = 0;
+    for (const lead of state.evaluatedLeads) {
+      if (lead.email.trim()) emailCount += 1;
+      if (lead.phone.trim()) phoneCount += 1;
+      if (lead.website?.trim()) websiteCount += 1;
+    }
+    return { emailCount, phoneCount, websiteCount };
+  }, [state.evaluatedLeads]);
+
+  const filteredLeads = useMemo(() => {
+    const query = searchQuery.trim().toLowerCase();
+    return state.evaluatedLeads.filter((lead) => {
+      if (quickFilter === 'email' && !lead.email.trim()) return false;
+      if (quickFilter === 'phone' && !lead.phone.trim()) return false;
+      if (quickFilter === 'website' && !lead.website?.trim()) return false;
+      if (!query) return true;
+      const haystack = [
+        lead.companyOrFirm,
+        lead.fullName,
+        lead.contactRole ?? '',
+        lead.practiceAreas ?? '',
+        lead.email,
+        lead.phone,
+        lead.address,
+        lead.website ?? '',
+      ]
+        .join(' ')
+        .toLowerCase();
+      return haystack.includes(query);
+    });
+  }, [state.evaluatedLeads, searchQuery, quickFilter]);
+
+  const filteredSelectableIds = useMemo(
+    () => filteredLeads.filter((l) => !l.isDuplicate).map((l) => l.id),
+    [filteredLeads]
+  );
 
   const workerHealthBadge =
     workerHealth === 'ready' ? (
-      <span
-        title={`Worker endpoint: ${displayHealthUrl}`}
-        className="inline-flex items-center gap-1.5 bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 px-3 py-1.5 rounded-lg font-medium"
+      <button
+        type="button"
+        onClick={() => void pingWorkerHealth()}
+        disabled={isRefreshingHealth}
+        title={`Worker endpoint: ${displayHealthUrl} (click to re-check)`}
+        className="inline-flex items-center gap-1.5 bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/30 text-emerald-300 px-3 py-1.5 rounded-lg font-medium transition-colors cursor-pointer disabled:opacity-75"
       >
         <span className="w-2 h-2 rounded-full bg-emerald-400" aria-hidden="true" />
-        Worker: Online · D1 Ready
-      </span>
+        <span>Worker: Online · D1 Ready</span>
+        <RefreshCw size={12} className={isRefreshingHealth ? 'animate-spin' : 'opacity-75'} />
+      </button>
     ) : workerHealth === 'd1-offline' ? (
-      <span
-        title={`Worker endpoint reachable (${displayHealthUrl}), but D1 binding is offline`}
-        className="inline-flex items-center gap-1.5 bg-amber-500/10 border border-amber-500/30 text-amber-300 px-3 py-1.5 rounded-lg font-medium"
+      <button
+        type="button"
+        onClick={() => void pingWorkerHealth()}
+        disabled={isRefreshingHealth}
+        title={`Worker endpoint reachable (${displayHealthUrl}), D1 offline (click to re-check)`}
+        className="inline-flex items-center gap-1.5 bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/30 text-amber-300 px-3 py-1.5 rounded-lg font-medium transition-colors cursor-pointer disabled:opacity-75"
       >
         <span className="w-2 h-2 rounded-full bg-amber-400" aria-hidden="true" />
-        Worker: Online · D1 Offline
-      </span>
+        <span>Worker: Online · D1 Offline</span>
+        <RefreshCw size={12} className={isRefreshingHealth ? 'animate-spin' : 'opacity-75'} />
+      </button>
     ) : workerHealth === 'unreachable' ? (
-      <span
-        title={`Unreachable Worker endpoint: ${displayHealthUrl}`}
-        className="inline-flex items-center gap-1.5 bg-red-500/10 border border-red-500/30 text-red-300 px-3 py-1.5 rounded-lg font-medium"
+      <button
+        type="button"
+        onClick={() => void pingWorkerHealth()}
+        disabled={isRefreshingHealth}
+        title={`Unreachable Worker endpoint: ${displayHealthUrl} (click to retry)`}
+        className="inline-flex items-center gap-1.5 bg-red-500/10 hover:bg-red-500/20 border border-red-500/30 text-red-300 px-3 py-1.5 rounded-lg font-medium transition-colors cursor-pointer disabled:opacity-75"
       >
         <span className="w-2 h-2 rounded-full bg-red-400" aria-hidden="true" />
-        Worker: Unreachable
-      </span>
+        <span>Worker: Unreachable</span>
+        <RefreshCw size={12} className={isRefreshingHealth ? 'animate-spin' : 'opacity-75'} />
+      </button>
     ) : (
-      <span
+      <button
+        type="button"
+        onClick={() => void pingWorkerHealth()}
         title={`Checking Worker endpoint: ${displayHealthUrl}`}
-        className="inline-flex items-center gap-1.5 bg-[#0B0F14] border border-[#2A3138] text-slate-400 px-3 py-1.5 rounded-lg"
+        className="inline-flex items-center gap-1.5 bg-[#0B0F14] hover:border-slate-500 border border-[#2A3138] text-slate-400 px-3 py-1.5 rounded-lg transition-colors cursor-pointer"
       >
-        <span className="w-2 h-2 rounded-full bg-slate-500 animate-pulse" aria-hidden="true" />
-        Worker: Checking...
-      </span>
+        <RefreshCw size={12} className="animate-spin text-slate-400" />
+        <span>Worker: Checking...</span>
+      </button>
     );
 
   return (
@@ -172,29 +239,37 @@ export const DirectoryImporterTab = ({
 
       <StatusBanner banner={state.statusBanner} />
 
+      {state.evaluatedLeads.length === 0 && !state.isProcessing && (
+        <EmptyImporterGuide activeMode={state.mode} onSelectMode={state.setMode} />
+      )}
+
       {state.evaluatedLeads.length > 0 && (
         <div className="space-y-4 pt-3 border-t border-[#2A3138]">
-          <div className="flex flex-wrap items-center gap-2 text-xs">
-            <span className="font-bold text-white text-sm">
-              Preview ({state.evaluatedLeads.length} lead
-              {state.evaluatedLeads.length === 1 ? '' : 's'})
-            </span>
-            <span className="px-2.5 py-1 rounded-md bg-[#0B0F14] border border-[#2A3138] text-slate-300">
-              Selected:{' '}
-              <strong className="text-[#00ff9d]">
-                {state.selectedValidLeads.length}
-              </strong>
-            </span>
-            {state.duplicatesSkipped > 0 && (
-              <span className="px-2.5 py-1 rounded-md bg-amber-500/10 border border-amber-500/25 text-amber-300 font-semibold">
-                {state.duplicatesSkipped} duplicate
-                {state.duplicatesSkipped === 1 ? '' : 's'} skipped
-              </span>
-            )}
-          </div>
+          <LeadFilterBar
+            totalLeads={state.evaluatedLeads.length}
+            selectedCount={state.selectedValidLeads.length}
+            emailCount={leadStats.emailCount}
+            phoneCount={leadStats.phoneCount}
+            websiteCount={leadStats.websiteCount}
+            duplicatesSkipped={state.duplicatesSkipped}
+            filteredCount={filteredLeads.length}
+            filteredSelectableCount={filteredSelectableIds.length}
+            searchQuery={searchQuery}
+            quickFilter={quickFilter}
+            onSearchChange={setSearchQuery}
+            onQuickFilterChange={setQuickFilter}
+            onSelectAllFiltered={() => state.selectFilteredLeads(filteredSelectableIds)}
+            onDeselectAll={state.deselectAllLeads}
+            onClearResults={() => {
+              state.clearResults();
+              setSearchQuery('');
+              setQuickFilter('all');
+            }}
+          />
 
           <ExportActionBar
             hasSelectedFields={state.extractionConfig.selectedFields.length > 0}
+            exportCount={state.exportTargetCount}
             isDbBusy={state.isDbBusy}
             sheetsToast={state.sheetsToast}
             onDownloadExcel={state.downloadSelectedExcel}
@@ -207,14 +282,16 @@ export const DirectoryImporterTab = ({
           />
 
           <LeadPreviewList
-            leads={state.evaluatedLeads}
+            leads={filteredLeads}
             selectedIds={state.selectedIds}
             selectedFields={state.extractionConfig.selectedFields}
             mergedLeadIds={state.mergedLeadIds}
             editingId={state.editingId}
             editDraft={state.editDraft}
             onToggleSelect={state.toggleSelectRow}
-            onToggleSelectAll={state.toggleSelectAll}
+            onToggleSelectAll={() =>
+              state.toggleSelectAll(filteredLeads.map((l) => l.id))
+            }
             onStartEdit={state.startEditRow}
             onSaveEdit={state.saveEditRow}
             onCancelEdit={state.cancelEditRow}

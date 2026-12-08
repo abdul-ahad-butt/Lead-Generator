@@ -104,7 +104,17 @@ export const LeadPreviewList = ({
             </tr>
           </thead>
           <tbody className="divide-y divide-[#2A3138]/60 text-slate-200">
-            {leads.map((lead) => {
+            {leads.length === 0 ? (
+              <tr>
+                <td
+                  colSpan={activeFields.length + 3}
+                  className="py-8 px-4 text-center text-xs sm:text-sm text-slate-400"
+                >
+                  No extracted leads match your current search or filter.
+                </td>
+              </tr>
+            ) : (
+              leads.map((lead) => {
               const isEditing = editingId === lead.id && editDraft !== null;
               const isMerged = mergedLeadIds.has(lead.id);
 
@@ -196,7 +206,8 @@ export const LeadPreviewList = ({
                   </td>
                 </tr>
               );
-            })}
+            })
+            )}
           </tbody>
         </table>
       </div>

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { lazy, Suspense, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { usePhoneStateSync } from './usePhoneStateSync';
 import { generateProfiles, type ProfileRecord } from './profileGenerator';
@@ -6,9 +6,14 @@ import { ResultsSection, type ColumnVisibility } from './ResultsSection';
 import { MapPin, Phone, Settings2, CheckCircle2, Zap, LayoutList, RefreshCcw, ChevronDown, ShieldCheck } from 'lucide-react';
 import { AmbientBackdrop3D } from './components/ui/AmbientBackdrop3D';
 import { TiltCard3D } from './components/ui/TiltCard3D';
-import { DirectoryImporterTab } from './directory-importer/DirectoryImporterTab';
 import { mergeDirectoryLeadsIntoProfiles } from './directory-importer/excelBridge';
 import type { DirectoryLead } from './directory-importer/types';
+
+const DirectoryImporterTab = lazy(() =>
+  import('./directory-importer/DirectoryImporterTab').then((mod) => ({
+    default: mod.DirectoryImporterTab,
+  }))
+);
 
 const ALL_COLUMNS: (keyof ColumnVisibility)[] = [
   'rawPhone',
@@ -449,11 +454,34 @@ export default function App() {
               transition={{ type: 'spring', stiffness: 260, damping: 26 }}
               style={{ perspective: '1100px' }}
             >
-              <DirectoryImporterTab
-                activeProfiles={records}
-                outputFileName={outputFileName}
-                onMergeLeads={handleMergeDirectoryLeads}
-              />
+              <Suspense
+                fallback={
+                  <div
+                    role="status"
+                    aria-label="Loading Directory Importer"
+                    className="bg-[#141A21]/95 border border-[#2A3138] rounded-2xl p-6 sm:p-8 space-y-5 shadow-2xl"
+                  >
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-[#2A3138] pb-5">
+                      <div className="space-y-2">
+                        <div className="h-6 w-64 rounded-lg bg-[#00ff9d]/15 animate-pulse" />
+                        <div className="h-3.5 w-80 max-w-full rounded bg-slate-800 animate-pulse" />
+                      </div>
+                      <div className="h-11 w-full sm:w-96 rounded-xl bg-[#0B0F14] border border-[#2A3138] animate-pulse" />
+                    </div>
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                      <div className="h-12 rounded-xl bg-[#0B0F14] border border-[#2A3138] animate-pulse" />
+                      <div className="h-12 rounded-xl bg-[#0B0F14] border border-[#2A3138] animate-pulse" />
+                    </div>
+                    <div className="h-28 rounded-xl bg-[#0B0F14] border border-[#2A3138] animate-pulse" />
+                  </div>
+                }
+              >
+                <DirectoryImporterTab
+                  activeProfiles={records}
+                  outputFileName={outputFileName}
+                  onMergeLeads={handleMergeDirectoryLeads}
+                />
+              </Suspense>
             </motion.div>
           )}
         </AnimatePresence>

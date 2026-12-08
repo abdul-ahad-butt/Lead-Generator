@@ -1,28 +1,48 @@
-# USA Profile & Phone Number Generator
+# USA Contact Profile Generator & Compliant Directory Lead Importer
 
-A Streamlit application that generates synthetic USA contact profiles linked to sequential phone numbers and exports them to a styled Excel (.xlsx) file. 
-This tool features a premium dark UI and includes offline structural validation to ensure generated numbers match valid North American Numbering Plan (NANP) patterns.
+A full-stack lead generation and compliant directory extraction platform built on **React 19 + Vite + Tailwind CSS + SheetJS** (Cloudflare Pages) and **Hono + Cloudflare Workers + D1** (Cloudflare Workers).
 
-**NOTE:** This tool DOES NOT perform live network/carrier lookups. It strictly verifies structural constraints (length, valid area code, valid exchange format) using Google's `phonenumbers` library offline. No real identity or subscriber data is queried.
+## Live Deployment
+- **Frontend (Cloudflare Pages):** https://lead-generator-8wp.pages.dev/
+- **Backend API (Cloudflare Workers):** https://lead-generator.abdulahadbutt420.workers.dev/
 
-## Setup & Execution
+Both `frontend/` and `backend/` deploy continuously from GitHub. The backend initializes its D1 schema (`directory_leads` and `host_compliance_cache`) automatically once per Worker isolate via `ensureDirectoryImporterSchema`.
 
-1. **Install dependencies:**
-   ```bash
-   pip install -r requirements.txt
-   ```
+---
 
-2. **Run the application:**
-   ```bash
-   streamlit run main.py
-   ```
+## Architecture
 
-## Inputs
-- **Starting Phone Number**: Can be raw digits or formatted (e.g. `2125550100` or `(212) 555-0100`). The default is the fictional block `(212) 555-0100`.
-- **Number of Profiles**: How many profiles to generate (1 to 10,000).
-- **Output File Name**: Name of the generated Excel file.
-- **Advanced Options**: Allow filtering by state and toggling output columns.
+### 1. Frontend (`frontend/`)
+- **USA Generator (`src/profileGenerator.ts`, `src/usePhoneStateSync.ts`, `src/excelExporter.ts`, `src/ResultsSection.tsx`):**
+  Generates state-aligned NANP phone profiles synced with realistic addresses, area codes, and instant `.xlsx` export.
+- **Compliant Directory Lead Importer (`src/directory-importer/` — lazy-loaded via `React.lazy`):**
+  - **Live Places Search (API):** Query Google Places API (New) using an optional in-tab `X-Google-Places-Key` header (kept in memory on the Worker and never stored in D1 or logs).
+  - **Import from URL:** Fetches authorized public directories through the Cloudflare Worker compliance proxy enforcing `robots.txt` (`LeadGenerator-Importer/1.0`), SSRF guards, polite per-host delays, and optional `robots.txt`-compliant firm-website enrichment.
+  - **Paste / Upload Saved HTML:** Offline multi-file `.html` / pasted HTML extraction supporting 10 structured lead fields (`companyOrFirm`, `contactRole`, `fullName`, `phone`, `practiceAreas`, `email`, `address`, `website`, `hoursOrNotes`, `sourceUrl`) with `-----` placeholders for unfound fields.
+  - **Exports & Filtering:** Live search, quick filters (`All`, `Has Email`, `Has Phone`, `Has Website`), bulk select/clear controls, and on-demand dynamic `xlsx` export (`.xlsx`, UTF-8 BOM `.csv`, Google Sheets TSV clipboard + `sheets.new`).
 
-## Outputs
-- An Excel file (`.xlsx`) containing synthetic profiles including Phone, Format Validity, Name, Address details.
-- Real-time previews via interactive datatable with sorting and copy-to-clipboard functionality.
+### 2. Backend (`backend/`)
+- **Hono Worker Entry (`src/index.ts`):** Top-level `fetch` wrapper enforcing CORS headers across `200`, `204` preflight, `400`, `404`, `500`, and `503` responses for `https://lead-generator-8wp.pages.dev`, Pages preview subdomains, and local `http://localhost:5173` / `http://127.0.0.1:5173`.
+- **Self-Bootstrapping D1 Store (`src/directory-importer/d1Store.ts`):** Idempotent schema setup (`directory_leads`, `host_compliance_cache`, and backward-compatible column additions) cached per isolate.
+- **Compliance Proxy (`src/directory-importer/complianceProxy.ts`):** `/health`, `/fetch`, `/places-search`, `/leads`, `/leads/save`, and `/leads/:id`.
+
+---
+
+## Local Development & Verification
+
+### Frontend (`frontend/`)
+```powershell
+cd frontend
+npm run dev
+node --test tests/directoryImporter.test.ts
+.\node_modules\.bin\oxlint.cmd
+.\node_modules\.bin\tsc.cmd -b
+.\node_modules\.bin\vite.cmd build
+```
+
+### Backend (`backend/`)
+```powershell
+cd backend
+.\node_modules\.bin\wrangler.cmd dev --local
+..\frontend\node_modules\.bin\tsc.cmd -p tsconfig.json --noEmit
+```
