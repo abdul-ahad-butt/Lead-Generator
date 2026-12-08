@@ -1,12 +1,25 @@
 import { AnimatePresence, motion } from 'framer-motion';
-import { AlertTriangle, CheckCircle2, Loader2, XCircle } from 'lucide-react';
+import {
+  AlertTriangle,
+  CheckCircle2,
+  FileCode2,
+  Loader2,
+  Sparkles,
+  XCircle,
+} from 'lucide-react';
 import type { StatusBannerState } from './useDirectoryImporter.ts';
 
 interface StatusBannerProps {
   banner: StatusBannerState | null;
+  onSearchViaPlaces?: (sourceUrl?: string) => void;
+  onSwitchToHtml?: () => void;
 }
 
-export const StatusBanner = ({ banner }: StatusBannerProps) => {
+export const StatusBanner = ({
+  banner,
+  onSearchViaPlaces,
+  onSwitchToHtml,
+}: StatusBannerProps) => {
   const robotsBadge =
     banner?.robotsStatus === 'allowed'
       ? {
@@ -74,6 +87,44 @@ export const StatusBanner = ({ banner }: StatusBannerProps) => {
                 <li key={idx}>{w}</li>
               ))}
             </ul>
+          )}
+
+          {banner.showFallbackActions && (onSearchViaPlaces || onSwitchToHtml) && (
+            <div className="pt-2 border-t border-white/10 space-y-2">
+              <div className="flex flex-wrap items-center gap-2.5">
+                {onSearchViaPlaces && (
+                  <button
+                    type="button"
+                    onClick={() => onSearchViaPlaces(banner.sourceUrl)}
+                    className="min-h-[40px] px-3.5 py-2 rounded-lg bg-[#00ff9d] hover:bg-[#00e68e] text-[#0B0F14] text-xs font-extrabold inline-flex items-center gap-1.5 transition-colors shadow-[0_0_12px_rgba(0,255,157,0.2)]"
+                  >
+                    <Sparkles size={14} />
+                    Search Live via Places API
+                  </button>
+                )}
+                {onSwitchToHtml && (
+                  <button
+                    type="button"
+                    onClick={onSwitchToHtml}
+                    className="min-h-[40px] px-3.5 py-2 rounded-lg bg-[#0B0F14] hover:bg-[#141A21] border border-[#2A3138] hover:border-[#00ff9d]/50 text-slate-100 text-xs font-bold inline-flex items-center gap-1.5 transition-colors"
+                  >
+                    <FileCode2 size={14} className="text-[#00ff9d]" />
+                    Upload Saved HTML (Ctrl+S)
+                  </button>
+                )}
+              </div>
+              <p className="text-[11px] text-slate-300/90">
+                Tip: Open that directory page in your browser, press{' '}
+                <kbd className="px-1.5 py-0.5 rounded bg-[#0B0F14] border border-[#2A3138] font-mono text-[10px]">
+                  Ctrl+S
+                </kbd>{' '}
+                (or{' '}
+                <kbd className="px-1.5 py-0.5 rounded bg-[#0B0F14] border border-[#2A3138] font-mono text-[10px]">
+                  Cmd+S
+                </kbd>
+                ) to save the HTML file, and drop it into Paste / Upload Saved HTML.
+              </p>
+            </div>
           )}
         </motion.div>
       )}

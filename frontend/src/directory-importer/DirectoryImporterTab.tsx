@@ -236,7 +236,33 @@ export const DirectoryImporterTab = ({
         />
       )}
 
-      <StatusBanner banner={state.statusBanner} />
+      <StatusBanner
+        banner={state.statusBanner}
+        onSearchViaPlaces={(blockedUrl) => {
+          state.switchFromUrlToPlaces(blockedUrl);
+          window.setTimeout(() => {
+            const targetEl =
+              document.getElementById('places-api-key-input') ??
+              document.getElementById('places-query-input');
+            if (targetEl) {
+              targetEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+              targetEl.focus();
+            }
+          }, 120);
+        }}
+        onSwitchToHtml={() => {
+          state.switchToSnapshotHtml();
+          window.setTimeout(() => {
+            const targetEl =
+              document.getElementById('snapshot-html-textarea') ??
+              document.getElementById('snapshot-source-input');
+            if (targetEl) {
+              targetEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+              targetEl.focus();
+            }
+          }, 120);
+        }}
+      />
 
       {state.evaluatedLeads.length > 0 && (
         <div className="space-y-4 pt-3 border-t border-[#2A3138]">

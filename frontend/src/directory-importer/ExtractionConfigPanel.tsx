@@ -238,12 +238,16 @@ export const ExtractionConfigPanel = ({
               aria-checked={config.skipIncompleteRows}
               onClick={() => onChange({ ...config, skipIncompleteRows: !config.skipIncompleteRows })}
               className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full border transition-colors ${
-                config.skipIncompleteRows ? 'bg-[#00ff9d] border-[#00ff9d]' : 'bg-[#141A21] border-[#2A3138]'
+                config.skipIncompleteRows
+                  ? 'bg-[#00ff9d] border-[#00ff9d]'
+                  : 'bg-[#0B0F14] border-slate-600'
               }`}
             >
               <span
-                className={`inline-block h-5 w-5 rounded-full bg-[#0B0F14] shadow transition-transform ${
-                  config.skipIncompleteRows ? 'translate-x-6' : 'translate-x-1'
+                className={`inline-block h-5 w-5 rounded-full shadow transition-transform ${
+                  config.skipIncompleteRows
+                    ? 'translate-x-6 bg-[#0B0F14]'
+                    : 'translate-x-1 bg-slate-400'
                 }`}
               />
             </button>
@@ -260,12 +264,12 @@ export const ExtractionConfigPanel = ({
               aria-checked={enrichFromWebsite}
               onClick={() => onToggleEnrich(!enrichFromWebsite)}
               className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full border transition-colors ${
-                enrichFromWebsite ? 'bg-[#00ff9d] border-[#00ff9d]' : 'bg-[#141A21] border-[#2A3138]'
+                enrichFromWebsite ? 'bg-[#00ff9d] border-[#00ff9d]' : 'bg-[#0B0F14] border-slate-600'
               }`}
             >
               <span
-                className={`inline-block h-5 w-5 rounded-full bg-[#0B0F14] shadow transition-transform ${
-                  enrichFromWebsite ? 'translate-x-6' : 'translate-x-1'
+                className={`inline-block h-5 w-5 rounded-full shadow transition-transform ${
+                  enrichFromWebsite ? 'translate-x-6 bg-[#0B0F14]' : 'translate-x-1 bg-slate-400'
                 }`}
               />
             </button>

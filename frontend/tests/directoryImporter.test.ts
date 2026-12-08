@@ -23,6 +23,7 @@ import { getDirectoryApiBaseUrl } from '../src/directory-importer/apiConfig.ts';
 import {
   DEFAULT_EXTRACTION_CONFIG,
   detectDirectoryListingSummary,
+  extractSearchHintFromUrl,
   formatPhoneForLocale,
   isRfcValidEmail,
   parseDirectoryHtml,
@@ -1084,5 +1085,112 @@ describe('Compliant Directory Lead Importer', () => {
     const leadsJson = (await leadsRes.json()) as { ok?: boolean; error?: string };
     assert.equal(leadsJson.ok, false);
     assert.match(leadsJson.error ?? '', /D1 database is not bound/i);
+  });
+
+  it('extracts search hints from URLs and exports multi-card saved HTML to exact 10-column Excel with ----- placeholders', async () => {
+    assert.deepEqual(
+      extractSearchHintFromUrl(
+        'https://lawyers.findlaw.com/employment-law-employee/illinois/yorkville/?keyword=Employment&location=Yorkville%2C+IL%2C+USA'
+      ),
+      { query: 'Employment Lawyer', location: 'Yorkville, IL' }
+    );
+    assert.deepEqual(
+      extractSearchHintFromUrl(
+        'https://lawyers.findlaw.com/employment-law-employee/illinois/yorkville/'
+      ),
+      { query: 'Employment Lawyer', location: 'Yorkville, IL' }
+    );
+    assert.deepEqual(
+      extractSearchHintFromUrl(
+        'https://directory.example.org/search?q=Personal+Injury+Attorney&city=Chicago&state=Illinois'
+      ),
+      { query: 'Personal Injury Attorney', location: 'Chicago, IL' }
+    );
+
+    const savedDirectoryHtml = `
+      <main>
+        <article class="listing-card">
+          <h3><a href="https://lawyers.findlaw.com/profile/cornfield">Cornfield and Feldman LLP</a></h3>
+          <a href="tel:3122721234">(312) 272-1234</a>
+          <a href="https://cornfieldandfeldman.com">Visit Website</a>
+          <a href="/contact/cornfield">Email Us</a>
+          <div class="practice-areas">Employment Law, Civil Rights, Labor Law</div>
+          <div class="office-address">25 E Washington St #1400, Chicago, IL 60602</div>
+          <p>Hours: Mon-Fri 9:00 AM - 5:00 PM</p>
+          <div class="team-member"><span>Founder</span><span>Samuel Feldman</span></div>
+          <div class="team-member"><span>CEO</span><span>Rachel Korn</span></div>
+          <div class="team-member"><span>Co-Founder</span><span>Jordan Lee</span></div>
+        </article>
+        <article class="listing-card">
+          <h3>Prairie State Counsel</h3>
+          <p>630-555-0188</p>
+          <a href="/contact/prairie">Send a message</a>
+          <p>Practice Areas: Wrongful Termination, Wage &amp; Hour</p>
+          <address>101 Bridge St Ste 200, Yorkville, IL 60560</address>
+          <div class="team-member"><strong>Mike Feldman</strong> — Co-Founder</div>
+        </article>
+      </main>
+    `;
+
+    assert.equal(DEFAULT_EXTRACTION_CONFIG.skipIncompleteRows, false);
+    const parsed = parseDirectoryHtml(savedDirectoryHtml, {
+      locale: 'US',
+      sourceUrl: 'file://saved-directory.html',
+      config: DEFAULT_EXTRACTION_CONFIG,
+    });
+
+    assert.equal(parsed.leads.length, 2);
+    assert.equal(parsed.leads[0].companyOrFirm, 'Cornfield and Feldman LLP');
+    assert.equal(parsed.leads[0].contactRole, 'CEO');
+    assert.equal(parsed.leads[0].fullName, 'Rachel Korn');
+    assert.equal(parsed.leads[0].email, '');
+    assert.equal(parsed.leads[0].website, 'https://cornfieldandfeldman.com');
+    assert.equal(parsed.leads[0].hoursOrNotes, 'Mon-Fri 9:00 AM - 5:00 PM');
+    assert.equal(parsed.leads[0].practiceAreas, 'Employment Law, Civil Rights, Labor Law');
+
+    assert.equal(parsed.leads[1].companyOrFirm, 'Prairie State Counsel');
+    assert.equal(parsed.leads[1].contactRole, 'Co-Founder');
+    assert.equal(parsed.leads[1].fullName, 'Mike Feldman');
+    assert.equal(parsed.leads[1].email, '');
+    assert.equal(parsed.leads[1].website, '');
+
+    const wb = await buildSelectedDirectoryWorkbook(
+      parsed.leads,
+      DEFAULT_EXTRACTION_CONFIG.selectedFields
+    );
+    const ws = wb.Sheets['Directory Leads'];
+    assert.ok(ws);
+
+    const headers = [
+      ws['A1']?.v,
+      ws['B1']?.v,
+      ws['C1']?.v,
+      ws['D1']?.v,
+      ws['E1']?.v,
+      ws['F1']?.v,
+      ws['G1']?.v,
+      ws['H1']?.v,
+      ws['I1']?.v,
+      ws['J1']?.v,
+    ];
+    assert.deepEqual(headers, [
+      'Company / Law Firm Name',
+      'Role / Title',
+      'Contact Name',
+      'Phone Number',
+      'Practice Areas / What They Do',
+      'Email Address',
+      'Physical Address',
+      'Website URL',
+      'Hours / Notes',
+      'Source URL',
+    ]);
+
+    assert.equal(ws['F2']?.v, '-----');
+    assert.equal(ws['F2']?.t, 's');
+    assert.equal(ws['F2']?.z, '@');
+    assert.equal(ws['F3']?.v, '-----');
+    assert.equal(ws['H3']?.v, '-----');
+    assert.equal(ws['I3']?.v, '-----');
   });
 });

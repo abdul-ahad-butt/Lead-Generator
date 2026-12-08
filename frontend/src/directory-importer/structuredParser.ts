@@ -29,7 +29,7 @@ const CONTAINER_SCHEMA_TYPES = new Set([
 ]);
 
 const FIRM_INDICATOR_REGEX =
-  /\b(llp|llc|pllc|inc\.?|ltd\.?|limited|p\.?c\.?|p\.?a\.?|s\.?l\.?|s\.?a\.?|gmbh|abogados|bufete|despacho|solicitors|chambers|barristers|associates|partners|law\s+firm|law\s+office|law\s+offices|law\s+group|legal\s+group|legal\s+services)\b|&/i;
+  /\b(llp|llc|pllc|inc\.?|ltd\.?|limited|p\.?c\.?|p\.?a\.?|s\.?l\.?|s\.?a\.?|gmbh|abogados|bufete|despacho|solicitors|chambers|barristers|associates|partners|counsel|law\s+firm|law\s+office|law\s+offices|law\s+group|legal\s+group|legal\s+services)\b|&/i;
 
 const CTA_NOISE_REGEX =
   /^(call(\s+now)?|email(\s+us)?|send\s+(?:a\s+)?message|send\s+email|website|visit\s+website|view\s+profile|firm\s+profile|more\s+info|contact(\s+us)?|directions|get\s+directions|book\s+consultation|tel|phone|office|address)\b[:\s]*$/i;
@@ -44,6 +44,124 @@ const STRICT_EMAIL_REGEX =
 const ASSET_EMAIL_SUFFIX_REGEX = /\.(?:png|jpe?g|gif|svg|webp|ico|css|js)$/i;
 const PHONE_TEXT_REGEX =
   /(?:\+\d{1,3}[\s.-]?)?(?:\(0?\d{1,4}\)[\s.-]?)?(?:\d[\s.-]?){7,14}\d/g;
+
+const US_STATE_NAME_TO_ABBR: Record<string, string> = {
+  alabama: 'AL', alaska: 'AK', arizona: 'AZ', arkansas: 'AR', california: 'CA',
+  colorado: 'CO', connecticut: 'CT', delaware: 'DE', 'district of columbia': 'DC',
+  florida: 'FL', georgia: 'GA', hawaii: 'HI', idaho: 'ID', illinois: 'IL',
+  indiana: 'IN', iowa: 'IA', kansas: 'KS', kentucky: 'KY', louisiana: 'LA',
+  maine: 'ME', maryland: 'MD', massachusetts: 'MA', michigan: 'MI', minnesota: 'MN',
+  mississippi: 'MS', missouri: 'MO', montana: 'MT', nebraska: 'NE', nevada: 'NV',
+  'new hampshire': 'NH', 'new jersey': 'NJ', 'new mexico': 'NM', 'new york': 'NY',
+  'north carolina': 'NC', 'north dakota': 'ND', ohio: 'OH', oklahoma: 'OK',
+  oregon: 'OR', pennsylvania: 'PA', 'rhode island': 'RI', 'south carolina': 'SC',
+  'south dakota': 'SD', tennessee: 'TN', texas: 'TX', utah: 'UT', vermont: 'VT',
+  virginia: 'VA', washington: 'WA', 'west virginia': 'WV', wisconsin: 'WI', wyoming: 'WY',
+};
+
+function toTitleCase(text: string): string {
+  return text
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((word) => word.charAt(0).toUpperCase() + word.slice(1).toLowerCase())
+    .join(' ');
+}
+
+/**
+ * Extracts Google Places search keyword & location hints from directory URLs
+ * (supporting both query parameters and structured path slugs).
+ */
+export function extractSearchHintFromUrl(rawUrl: string): { query: string; location: string } {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return { query: '', location: '' };
+
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return { query: '', location: '' };
+  }
+
+  const params = parsed.searchParams;
+  const hostAndPath = `${parsed.hostname} ${parsed.pathname}`.toLowerCase();
+  const isLegalDirectory = /\b(?:law|lawyer|lawyers|attorney|attorneys|legal|counsel|findlaw|avvo|justia|martindale)\b/.test(
+    hostAndPath
+  );
+
+  let query = normalizeWhitespace(
+    params.get('keyword') ||
+      params.get('q') ||
+      params.get('query') ||
+      params.get('practice') ||
+      params.get('category') ||
+      ''
+  );
+
+  let location = normalizeWhitespace(params.get('location') || params.get('loc') || '');
+  if (!location) {
+    const cityParam = normalizeWhitespace(params.get('city') || '');
+    const stateParam = normalizeWhitespace(params.get('state') || '');
+    const stateNormalized = US_STATE_NAME_TO_ABBR[stateParam.toLowerCase()] ?? stateParam;
+    location = [cityParam, stateNormalized].filter(Boolean).join(', ');
+  }
+
+  const rawSegments = parsed.pathname
+    .split('/')
+    .map((seg) => decodeURIComponent(seg).trim())
+    .filter(Boolean);
+
+  if (!location) {
+    for (let i = 0; i < rawSegments.length; i++) {
+      const slugNorm = rawSegments[i].replace(/[-_+]+/g, ' ').toLowerCase().trim();
+      const stateAbbr = US_STATE_NAME_TO_ABBR[slugNorm];
+      if (stateAbbr) {
+        const nextSeg = rawSegments[i + 1];
+        if (nextSeg && !/^(?:page|p|\d+|search|all)$/i.test(nextSeg)) {
+          const city = toTitleCase(nextSeg.replace(/[-_+]+/g, ' ').trim());
+          location = `${city}, ${stateAbbr}`;
+        } else {
+          location = toTitleCase(slugNorm);
+        }
+        break;
+      }
+    }
+  }
+
+  if (!query) {
+    for (const seg of rawSegments) {
+      const slugNorm = seg.replace(/[-_+]+/g, ' ').toLowerCase().trim();
+      if (!slugNorm || US_STATE_NAME_TO_ABBR[slugNorm]) continue;
+      if (location && location.toLowerCase().startsWith(slugNorm)) continue;
+      if (/^(?:search|directory|attorneys|lawyers|firms|results|page|\d+)$/i.test(slugNorm)) {
+        continue;
+      }
+      const cleanedPractice = slugNorm
+        .replace(/\b(?:employee|employer|law|legal|services|directory)\b/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+      if (cleanedPractice) {
+        query = toTitleCase(cleanedPractice);
+        break;
+      }
+    }
+  }
+
+  if (
+    query &&
+    isLegalDirectory &&
+    !/\b(?:lawyer|lawyers|attorney|attorneys|law\s+firm|counsel|solicitor|abogado)\b/i.test(query)
+  ) {
+    query = `${toTitleCase(query)} Lawyer`;
+  }
+
+  if (location) {
+    location = location
+      .replace(/,\s*(?:USA|United\s+States(?:\s+of\s+America)?)\s*$/i, '')
+      .trim();
+  }
+
+  return { query, location };
+}
 
 export interface LeadershipCandidate {
   name: string;
@@ -871,9 +989,9 @@ function parseSemanticCard(card: HtmlElementNode): RawExtractedLead | null {
     const isItemPropUrl = link.attrs['itemprop']?.toLowerCase() === 'url';
     const looksLikeWebsiteAnchor =
       isItemPropUrl ||
-      /^(?:visit\s+)?website$/i.test(anchorText) ||
+      /^(?:visit|view|official)?\s*(?:our\s+|firm\s+|company\s+)?website$/i.test(anchorText) ||
       /^https?:\/\//i.test(anchorText) ||
-      hasClassToken(link, /(?:^|\b)(?:website|firm-website|url)(?:\b|[-_])/i);
+      hasClassToken(link, /(?:^|\b)(?:website|firm-website|url|btn-website)(?:\b|[-_])/i);
     if (
       looksLikeWebsiteAnchor &&
       !/google\.[^/]+\/maps|maps\.google|facebook\.com|linkedin\.com|twitter\.com|x\.com/i.test(href)
@@ -933,6 +1051,11 @@ function parseSemanticCard(card: HtmlElementNode): RawExtractedLead | null {
       .join(', ');
   } else {
     for (const line of cardLines) {
+      const practiceMatch = /^practice\s+areas?:\s*(.+)$/i.exec(line);
+      if (practiceMatch) {
+        practiceAreas = normalizeWhitespace(practiceMatch[1]);
+        break;
+      }
       if (
         /\b(?:lawyers?|attorneys?|solicitors|abogados)\s+serving\b/i.test(line) &&
         line.length <= 120
@@ -981,7 +1104,14 @@ function parseSemanticCard(card: HtmlElementNode): RawExtractedLead | null {
     (el) =>
       el.attrs['itemprop']?.toLowerCase() === 'worksfor' ||
       el.attrs['itemprop']?.toLowerCase() === 'legalname' ||
-      hasClassToken(el, /(?:^|\b)(?:firm|firm-name|company|org|organization|practice|law-firm)(?:\b|[-_])/i),
+      (hasClassToken(
+        el,
+        /(?:^|\b)(?:firm|firm-name|company|company-name|org|organization|practice-name|law-firm)(?:\b|[-_])/i
+      ) &&
+        !hasClassToken(
+          el,
+          /(?:^|\b)(?:practice-areas?|areas-of-practice|practice-focus|practice-list)(?:\b|[-_])/i
+        )),
     { visibleOnly: true, stopAtMatch: true }
   )[0];
 
@@ -1007,18 +1137,46 @@ function parseSemanticCard(card: HtmlElementNode): RawExtractedLead | null {
     { visibleOnly: true, stopAtMatch: true }
   );
   for (const block of memberBlocks) {
-    const memberLines = getVisibleLines(block).filter(
-      (l) => !CTA_NOISE_REGEX.test(l) && l.length >= 2 && l.length <= 80
+    const childElementLines = block.children
+      .filter((c): c is HtmlElementNode => c.kind === 'element' && isElementVisible(c))
+      .map((c) => getVisibleText(c))
+      .filter((l) => Boolean(l) && !CTA_NOISE_REGEX.test(l) && l.length >= 2 && l.length <= 100);
+    const visibleLines = getVisibleLines(block).filter(
+      (l) => !CTA_NOISE_REGEX.test(l) && l.length >= 2 && l.length <= 100
     );
+    const memberLines = childElementLines.length >= 2 ? childElementLines : visibleLines;
+
     if (memberLines.length > 0) {
-      const roleLine = memberLines.find((l) =>
-        /\b(?:ceo|chief\s+executive\s+officer|co-?founder|founder|founding\s+(?:attorney|partner)|partner|attorney)\b/i.test(
-          l
-        )
-      );
-      const nameLine = memberLines.find((l) => l !== roleLine) ?? memberLines[0];
-      if (nameLine) {
-        leadershipCandidates.push({ name: nameLine, role: roleLine ?? '' });
+      const roleTokenRegex =
+        /\b(?:ceo|chief\s+executive\s+officer|co-?founder|founder|founding\s+(?:attorney|partner)|partner|attorney)\b/i;
+      const roleLine = memberLines.find((l) => roleTokenRegex.test(l));
+      const separateNameLine = memberLines.find((l) => l !== roleLine);
+      if (separateNameLine) {
+        leadershipCandidates.push({ name: separateNameLine, role: roleLine ?? '' });
+      } else if (roleLine) {
+        const parts = roleLine
+          .split(/\s*(?:—|–|\||:|,)\s*|\s+-\s+/)
+          .map((p) => normalizeWhitespace(p))
+          .filter(Boolean);
+        if (parts.length >= 2) {
+          const rolePart = parts.find((p) => roleTokenRegex.test(p)) ?? '';
+          const namePart = parts.find((p) => !roleTokenRegex.test(p)) ?? '';
+          if (namePart) {
+            leadershipCandidates.push({ name: namePart, role: rolePart });
+          }
+        } else {
+          const leadingMatch =
+            /^(ceo|chief\s+executive\s+officer|co-?founder|founding\s+attorney|founding\s+partner|founder|partner|attorney)\s+(.+)$/i.exec(
+              roleLine
+            );
+          if (leadingMatch) {
+            leadershipCandidates.push({ name: leadingMatch[2], role: leadingMatch[1] });
+          } else {
+            leadershipCandidates.push({ name: memberLines[0], role: roleLine });
+          }
+        }
+      } else {
+        leadershipCandidates.push({ name: memberLines[0], role: '' });
       }
     }
   }

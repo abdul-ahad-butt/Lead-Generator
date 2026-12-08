@@ -18,6 +18,7 @@ import {
 import {
   DEFAULT_EXTRACTION_CONFIG,
   detectDirectoryListingSummary,
+  extractSearchHintFromUrl,
   parseDirectoryHtml,
 } from './structuredParser.ts';
 import {
@@ -77,6 +78,8 @@ export interface StatusBannerState {
   detail: string;
   robotsStatus?: 'allowed' | 'disallowed' | 'unknown';
   warnings?: string[];
+  sourceUrl?: string;
+  showFallbackActions?: boolean;
 }
 
 interface PendingImportState {
@@ -376,6 +379,8 @@ export function useDirectoryImporter(
     setIsProcessing(false);
 
     if (!result.ok) {
+      const blockedByPolicy =
+        result.robotsStatus === 'disallowed' || result.status === 403;
       setStatusBanner({
         tone: 'error',
         title:
@@ -388,6 +393,8 @@ export function useDirectoryImporter(
           result.error ?? 'Unable to fetch this directory URL. Use Paste / Upload Saved HTML instead.',
         robotsStatus: result.robotsStatus ?? 'unknown',
         warnings: result.warnings,
+        sourceUrl: urlInput.trim(),
+        showFallbackActions: blockedByPolicy,
       });
       return;
     }
@@ -775,6 +782,29 @@ export function useDirectoryImporter(
       setEditDraft(null);
       setPendingConfirmation(null);
       setStatusBanner(null);
+    },
+    switchFromUrlToPlaces: (blockedUrl?: string) => {
+      const hint = extractSearchHintFromUrl(blockedUrl || urlInput);
+      if (hint.query) setPlacesQuery(hint.query);
+      if (hint.location) setPlacesLocation(hint.location);
+      setMode('places');
+      setStatusBanner({
+        tone: 'info',
+        title: 'Switched to Live Places Search (API)',
+        detail:
+          hint.query || hint.location
+            ? `Pre-filled "${hint.query || placesQuery}"${hint.location ? ` in "${hint.location}"` : ''} from your URL. Paste a Google Places API Key and click Search Live Leads.`
+            : 'Paste a Google Places API Key and click Search Live Leads.',
+      });
+    },
+    switchToSnapshotHtml: () => {
+      setMode('snapshot');
+      setStatusBanner({
+        tone: 'info',
+        title: 'Switched to Paste / Upload Saved HTML',
+        detail:
+          'Press Ctrl+S (Cmd+S on Mac) in your open directory browser tab to save as .html, then upload or paste it below.',
+      });
     },
     downloadSelectedExcel: () => {
       void exportSelectedDirectoryLeadsToExcel(
