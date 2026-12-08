@@ -284,8 +284,12 @@ export function useDirectoryImporter(
     setIsProcessing(false);
 
     if (!result.ok) {
-      const blockedByPolicy =
-        result.robotsStatus === 'disallowed' || result.status === 403;
+      const showUploadFallback =
+        result.robotsStatus === 'disallowed' ||
+        result.status === 403 ||
+        result.status === 504 ||
+        result.status === 502 ||
+        result.status === 0;
       const sanitizedError = (result.error ?? '')
         .replace(/Use Live Places Search \(API\) or Paste \/ Upload Saved HTML\.?/gi, 'Use Paste / Upload Saved HTML (Ctrl+S) instead.')
         .replace(/Live Places Search \(API\) or /gi, '')
@@ -295,6 +299,8 @@ export function useDirectoryImporter(
         title:
           result.robotsStatus === 'disallowed'
             ? 'Disallowed by robots.txt'
+            : result.status === 504
+            ? 'Upstream Site Timed Out'
             : result.status === 0
             ? 'Network / Proxy Error'
             : `Upstream HTTP ${result.status || 'Error'}`,
@@ -304,7 +310,7 @@ export function useDirectoryImporter(
         robotsStatus: result.robotsStatus ?? 'unknown',
         warnings: result.warnings,
         sourceUrl: urlInput.trim(),
-        showFallbackActions: blockedByPolicy,
+        showFallbackActions: showUploadFallback,
       });
       return;
     }

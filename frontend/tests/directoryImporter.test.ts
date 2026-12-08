@@ -1202,5 +1202,37 @@ describe('Compliant Directory Lead Importer', () => {
     assert.ok(!/Search Live via Places API/i.test(statusBannerText));
     assert.match(hookText, /useState<ImportMode>\('url'\)/);
     assert.match(hookText, /skipIncompleteRows:\s*false/);
+
+    // Verify Pages Function returns HTTP 504 JSON cleanly on upstream TimeoutError
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async () => {
+      const err = new Error('Signal timed out');
+      err.name = 'TimeoutError';
+      throw err;
+    }) as typeof fetch;
+    try {
+      const timeoutRes = await onRequest({
+        request: new Request('https://lead-generator-8wp.pages.dev/api/directory-importer/fetch', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ url: 'https://slow-timeout-test.example/dir' }),
+        }),
+        env: {},
+      });
+      assert.equal(timeoutRes.status, 504);
+      const timeoutJson = (await timeoutRes.json()) as {
+        ok?: boolean;
+        robotsStatus?: string;
+        error?: string;
+      };
+      assert.equal(timeoutJson.ok, false);
+      assert.equal(timeoutJson.robotsStatus, 'unknown');
+      assert.equal(
+        timeoutJson.error,
+        'Upstream site timed out. Use Paste / Upload Saved HTML for instant extraction.'
+      );
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
   });
 });

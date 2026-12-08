@@ -67,8 +67,8 @@ interface DirectoryLeadInput {
 const IMPORTER_USER_AGENT = 'LeadGenerator-Importer/1.0';
 const MIN_POLITE_DELAY_MS = 2000;
 const ROBOTS_TTL_MS = 15 * 60 * 1000;
-const ROBOTS_TIMEOUT_MS = 8000;
-const TARGET_TIMEOUT_MS = 15000;
+const ROBOTS_TIMEOUT_MS = 4000;
+const TARGET_TIMEOUT_MS = 10000;
 const PLACES_TIMEOUT_MS = 12000;
 const MAX_REDIRECTS = 5;
 const MAX_BODY_BYTES = 5 * 1024 * 1024;
@@ -326,12 +326,24 @@ async function politeWaitForHost(host: string, delayMs: number): Promise<void> {
   lastRequestByHost.set(host, Date.now());
 }
 
+const UPSTREAM_TIMEOUT_ERROR =
+  'Upstream site timed out. Use Paste / Upload Saved HTML for instant extraction.';
+
+function isTimeoutError(err: unknown): boolean {
+  if (!(err instanceof Error)) return false;
+  return (
+    err.name === 'TimeoutError' ||
+    err.name === 'AbortError' ||
+    /timeout|timed out|aborted/i.test(err.message)
+  );
+}
+
 async function safeFetchWithTimeout(
   url: string,
   host: string,
   timeoutMs: number,
   delayMs: number
-): Promise<{ response?: Response; error?: string }> {
+): Promise<{ response?: Response; error?: string; timedOut?: boolean }> {
   await politeWaitForHost(host, delayMs);
   try {
     const response = await fetch(url, {
@@ -345,12 +357,10 @@ async function safeFetchWithTimeout(
     });
     return { response };
   } catch (err) {
-    const reason =
-      err instanceof Error
-        ? err.name === 'TimeoutError' || err.name === 'AbortError'
-          ? `Timed out after ${timeoutMs / 1000}s`
-          : err.message
-        : 'Network error';
+    if (isTimeoutError(err)) {
+      return { timedOut: true, error: UPSTREAM_TIMEOUT_ERROR };
+    }
+    const reason = err instanceof Error ? err.message : 'Network error';
     return { error: reason };
   }
 }
@@ -510,6 +520,25 @@ async function handleFetch(request: Request): Promise<Response> {
         ROBOTS_TIMEOUT_MS,
         0
       );
+      if (robotsFetch.timedOut) {
+        return jsonResponse(
+          request,
+          {
+            ok: false,
+            status: 504,
+            finalUrl: currentUrl.toString(),
+            contentType: '',
+            html: '',
+            robotsAllowed: false,
+            robotsStatus: 'unknown',
+            crawlDelayMs: MIN_POLITE_DELAY_MS,
+            warnings,
+            error: UPSTREAM_TIMEOUT_ERROR,
+          },
+          504
+        );
+      }
+
       if (robotsFetch.error || !robotsFetch.response) {
         return jsonResponse(
           request,
@@ -523,7 +552,7 @@ async function handleFetch(request: Request): Promise<Response> {
             robotsStatus: 'unknown',
             crawlDelayMs: MIN_POLITE_DELAY_MS,
             warnings,
-            error: `Could not verify ${origin}/robots.txt (${robotsFetch.error ?? 'network error'}). Use Live Places Search (API) or Paste / Upload Saved HTML.`,
+            error: `Could not verify ${origin}/robots.txt (${robotsFetch.error ?? 'network error'}). Use Paste / Upload Saved HTML.`,
           },
           502
         );
@@ -604,6 +633,25 @@ async function handleFetch(request: Request): Promise<Response> {
       TARGET_TIMEOUT_MS,
       effectiveDelay
     );
+    if (targetFetch.timedOut) {
+      return jsonResponse(
+        request,
+        {
+          ok: false,
+          status: 504,
+          finalUrl: currentUrl.toString(),
+          contentType: '',
+          html: '',
+          robotsAllowed: false,
+          robotsStatus: 'unknown',
+          crawlDelayMs: effectiveDelay,
+          warnings,
+          error: UPSTREAM_TIMEOUT_ERROR,
+        },
+        504
+      );
+    }
+
     if (targetFetch.error || !targetFetch.response) {
       return jsonResponse(
         request,
@@ -617,7 +665,7 @@ async function handleFetch(request: Request): Promise<Response> {
           robotsStatus: 'allowed',
           crawlDelayMs: effectiveDelay,
           warnings,
-          error: `Upstream request failed for ${host}: ${targetFetch.error ?? 'network failure'}.`,
+          error: `Upstream request failed for ${host}: ${targetFetch.error ?? 'network failure'}. Use Paste / Upload Saved HTML.`,
         },
         502
       );
@@ -713,6 +761,24 @@ async function handleFetch(request: Request): Promise<Response> {
     try {
       html = await response.text();
     } catch (err) {
+      if (isTimeoutError(err)) {
+        return jsonResponse(
+          request,
+          {
+            ok: false,
+            status: 504,
+            finalUrl: currentUrl.toString(),
+            contentType,
+            html: '',
+            robotsAllowed: false,
+            robotsStatus: 'unknown',
+            crawlDelayMs: effectiveDelay,
+            warnings,
+            error: UPSTREAM_TIMEOUT_ERROR,
+          },
+          504
+        );
+      }
       return jsonResponse(
         request,
         {
@@ -1074,11 +1140,11 @@ async function handleDeleteLead(
 export async function onRequest(context: PagesFunctionContext): Promise<Response> {
   const { request, env } = context;
 
-  if (request.method.toUpperCase() === 'OPTIONS') {
-    return new Response(null, { status: 204, headers: corsHeadersForRequest(request) });
-  }
-
   try {
+    if (request.method.toUpperCase() === 'OPTIONS') {
+      return new Response(null, { status: 204, headers: corsHeadersForRequest(request) });
+    }
+
     const url = new URL(request.url);
     const route = url.pathname
       .replace(/^\/api\/directory-importer\/?/, '')
@@ -1110,7 +1176,11 @@ export async function onRequest(context: PagesFunctionContext): Promise<Response
   } catch (err) {
     return jsonResponse(
       request,
-      { ok: false, error: err instanceof Error ? err.message : 'Internal server error' },
+      {
+        ok: false,
+        robotsStatus: 'unknown',
+        error: err instanceof Error ? err.message : 'Internal server error',
+      },
       500
     );
   }
