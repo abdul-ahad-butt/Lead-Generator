@@ -13,6 +13,8 @@ import {
 interface ExportActionBarProps {
   hasSelectedFields: boolean;
   exportCount: number;
+  exportFileName: string;
+  onExportFileNameChange: (name: string) => void;
   isDbBusy: boolean;
   sheetsToast: string | null;
   onDownloadExcel: () => void;
@@ -27,6 +29,8 @@ interface ExportActionBarProps {
 export const ExportActionBar = ({
   hasSelectedFields,
   exportCount,
+  exportFileName,
+  onExportFileNameChange,
   isDbBusy,
   sheetsToast,
   onDownloadExcel,
@@ -40,6 +44,24 @@ export const ExportActionBar = ({
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-2.5">
+        {/* Editable Custom Export Filename */}
+        <div className="flex items-center gap-2 min-h-[44px] px-3 py-1.5 rounded-xl bg-[#0d1117] border border-[#2A3138] focus-within:border-[#00ff9d]/60 transition-colors w-full sm:w-auto sm:min-w-[260px] sm:max-w-[340px]">
+          <FileSpreadsheet size={15} className="text-[#00ff9d] shrink-0" />
+          <label htmlFor="export-filename-input" className="sr-only">
+            Export Filename
+          </label>
+          <input
+            id="export-filename-input"
+            type="text"
+            value={exportFileName}
+            onChange={(e) => onExportFileNameChange(e.target.value)}
+            placeholder="directory-leads"
+            aria-label="Export filename"
+            className="bg-transparent text-xs sm:text-sm text-white placeholder-slate-500 focus:outline-none w-full min-w-0"
+          />
+          <span className="text-[11px] font-mono text-slate-400 shrink-0">.xlsx/.csv</span>
+        </div>
+
         {/* Primary CTA: Selected Columns Excel */}
         <button
           type="button"

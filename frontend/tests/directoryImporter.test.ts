@@ -27,6 +27,7 @@ import {
   formatPhoneForLocale,
   isRfcValidEmail,
   parseDirectoryHtml,
+  parseDirectorySnapshots,
   resolveLocale,
   selectPrimaryContact,
 } from '../src/directory-importer/structuredParser.ts';
@@ -43,6 +44,7 @@ import {
   buildDirectoryLeadsTsv,
   buildSelectedDirectoryWorkbook,
   mergeDirectoryLeadsIntoProfiles,
+  sanitizeExportFileName,
 } from '../src/directory-importer/excelBridge.ts';
 import type { ProfileRecord } from '../src/profileGenerator.ts';
 import type { DirectoryLead } from '../src/directory-importer/types.ts';
@@ -1234,5 +1236,120 @@ describe('Compliant Directory Lead Importer', () => {
     } finally {
       globalThis.fetch = originalFetch;
     }
+  });
+
+  it('merges multi-file snapshots, extracts Google Maps saved HTML, sanitizes filenames, and preserves static info & OFF defaults', () => {
+    const searchHtml = `
+      <html>
+        <body>
+          <div class="directory-card" data-testid="firm-card">
+            <h2 class="firm-name"><a href="/firm/kendall-employment">Kendall Employment Law Group</a></h2>
+            <div class="practice-areas">Practice Areas: Employment Law, Wrongful Termination</div>
+            <a href="tel:6305550192">(630) 555-0192</a>
+          </div>
+        </body>
+      </html>
+    `;
+
+    const profileHtml = `
+      <html>
+        <head>
+          <link rel="canonical" href="https://lawyers.example/firm/kendall-employment" />
+        </head>
+        <body>
+          <main class="firm-profile">
+            <h1>Kendall Employment Law Group</h1>
+            <div class="address">120 E Fox St, Yorkville, IL 60560</div>
+            <a href="https://kendallemployment.com" rel="noopener">Visit Website</a>
+            <a href="mailto:info@kendallemployment.com">info@kendallemployment.com</a>
+            <div class="hours">Office Hours: Mon-Fri 8:30 AM - 5:00 PM</div>
+            <section class="attorneys">
+              <h3>Attorneys &amp; Staff</h3>
+              <div>CEO: Elena Vance</div>
+            </section>
+          </main>
+        </body>
+      </html>
+    `;
+
+    const merged = parseDirectorySnapshots([
+      { html: searchHtml, sourceUrl: 'file://search-results.html' },
+      { html: profileHtml, sourceUrl: 'file://kendall-profile.html' },
+    ]);
+
+    assert.equal(merged.leads.length, 1);
+    assert.equal(merged.leads[0].companyOrFirm, 'Kendall Employment Law Group');
+    assert.equal(merged.leads[0].contactRole, 'CEO');
+    assert.equal(merged.leads[0].fullName, 'Elena Vance');
+    assert.equal(merged.leads[0].email, 'info@kendallemployment.com');
+    assert.equal(merged.leads[0].website, 'https://kendallemployment.com');
+    assert.match(merged.leads[0].address, /120 E Fox St, Yorkville, IL 60560/);
+    assert.match(merged.leads[0].hoursOrNotes ?? '', /8:30 AM - 5:00 PM/);
+
+    const googleMapsHtml = `
+      <html>
+        <body>
+          <div role="feed" aria-label="Results for Employment attorney in Aurora, IL">
+            <div role="article" aria-label="Aurora Legal Partners">
+              <a class="hfpxzc" aria-label="Aurora Legal Partners" href="https://www.google.com/maps/place/Aurora+Legal+Partners"></a>
+              <div class="qBF1Pd fontHeadlineSmall">Aurora Legal Partners</div>
+              <div class="W4Efsd"><span>Employment attorney</span></div>
+              <div class="W4Efsd"><span class="UsdlK">(630) 555-0144</span></div>
+              <button data-item-id="phone:tel:6305550144" aria-label="Phone: (630) 555-0144"></button>
+              <button data-item-id="address" aria-label="Address: 45 W Galena Blvd, Aurora, IL 60506"></button>
+              <a data-item-id="authority" href="https://auroralegal.example.com" aria-label="Website: auroralegal.example.com">Website</a>
+              <div data-item-id="oh" aria-label="Hours: Mon-Fri 9 AM - 5 PM" class="t39EBf">Mon-Fri 9 AM - 5 PM</div>
+            </div>
+          </div>
+        </body>
+      </html>
+    `;
+
+    const mapsParsed = parseDirectorySnapshots([
+      { html: googleMapsHtml, sourceUrl: 'file://google-maps-results.html' },
+    ]);
+    assert.equal(mapsParsed.leads.length, 1);
+    assert.equal(mapsParsed.leads[0].companyOrFirm, 'Aurora Legal Partners');
+    assert.equal(mapsParsed.leads[0].phone, '+1 (630) 555-0144');
+    assert.match(mapsParsed.leads[0].address, /45 W Galena Blvd, Aurora, IL 60506/);
+    assert.equal(mapsParsed.leads[0].website, 'https://auroralegal.example.com');
+    assert.match(mapsParsed.leads[0].practiceAreas ?? '', /Employment attorney/);
+
+    const emptyRes = parseDirectorySnapshots([{ html: '   ', sourceUrl: 'file://empty.html' }]);
+    assert.equal(emptyRes.leads.length, 0);
+    assert.ok(emptyRes.warnings.includes('Upload a saved .html file or paste HTML first.'));
+
+    const zeroCardsRes = parseDirectorySnapshots([
+      { html: '<html><body><p>Nothing here</p></body></html>', sourceUrl: 'file://blank.html' },
+    ]);
+    assert.equal(zeroCardsRes.leads.length, 0);
+    assert.ok(
+      zeroCardsRes.warnings.includes(
+        '0 contact cards found in this HTML—save the fully loaded listing page via Ctrl+S (Webpage, HTML Only).'
+      )
+    );
+
+    assert.equal(
+      sanitizeExportFileName('Yorkville/Employment*Leads.xlsx', 'xlsx'),
+      'Yorkville-Employment-Leads.xlsx'
+    );
+    assert.equal(sanitizeExportFileName('custom_name.xlsx', 'csv'), 'custom_name.csv');
+    assert.equal(sanitizeExportFileName('   ', 'xlsx', 'fallback'), 'fallback.xlsx');
+
+    const importerDir = join(__dirname, '..', 'src', 'directory-importer');
+    const hookText = readFileSync(join(importerDir, 'useDirectoryImporter.ts'), 'utf8');
+    const bannerText = readFileSync(join(importerDir, 'StatusBanner.tsx'), 'utf8');
+    const exportBarText = readFileSync(join(importerDir, 'ExportActionBar.tsx'), 'utf8');
+    const confirmCardText = readFileSync(join(importerDir, 'ListingConfirmationCard.tsx'), 'utf8');
+
+    assert.equal(DEFAULT_EXTRACTION_CONFIG.skipIncompleteRows, false);
+    assert.match(hookText, /skipIncompleteRows:\s*false/);
+    assert.match(hookText, /useState<boolean>\(false\)/);
+    assert.ok(hookText.includes('saved HTML dropzone above'));
+    assert.ok(!hookText.includes('drop it below'));
+    assert.ok(bannerText.includes("banner.kind === 'loading'"));
+    assert.ok(exportBarText.includes('id="export-filename-input"'));
+    assert.ok(confirmCardText.includes('ExtractionProgressBanner'));
+    assert.ok(confirmCardText.includes('role="progressbar"'));
   });
 });

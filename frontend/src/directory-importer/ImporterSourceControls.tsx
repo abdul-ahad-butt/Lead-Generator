@@ -244,6 +244,7 @@ export const ImporterSourceControls = ({
               <div className="space-y-4">
                 {/* Drag-and-drop multi-file .html upload zone */}
                 <div
+                  id="snapshot-dropzone"
                   onDragOver={handleDragOver}
                   onDragLeave={handleDragLeave}
                   onDrop={handleDrop}
@@ -279,10 +280,10 @@ export const ImporterSourceControls = ({
                 </div>
 
                 {uploadedFileNames.length > 0 && (
-                  <div className="rounded-xl bg-[#0B0F14] border border-[#00ff9d]/30 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2">
+                  <div className="rounded-xl bg-[#0B0F14] border border-[#00ff9d]/35 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2">
                     <div className="flex flex-wrap items-center gap-2 text-xs">
-                      <span className="font-bold text-[#00ff9d]">
-                        {uploadedFileNames.length} file{uploadedFileNames.length === 1 ? '' : 's'} queued:
+                      <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#00ff9d]/15 border border-[#00ff9d]/40 font-bold text-[#00ff9d]">
+                        Uploaded {uploadedFileNames.length} file{uploadedFileNames.length === 1 ? '' : 's'} — Ready to Extract
                       </span>
                       {uploadedFileNames.map((name, idx) => (
                         <span
@@ -355,7 +356,11 @@ export const ImporterSourceControls = ({
             type="button"
             disabled={isProcessing || !hasSelectedFields}
             onClick={primaryAction.onClick}
-            className="min-h-[44px] bg-[#00ff9d] hover:bg-[#00e68e] disabled:opacity-50 text-[#0B0F14] font-extrabold px-6 py-3 rounded-xl transition-colors shadow-[0_0_20px_rgba(0,255,157,0.2)] flex items-center justify-center gap-2 w-full sm:w-auto whitespace-nowrap"
+            className={`min-h-[44px] bg-[#00ff9d] hover:bg-[#00e68e] disabled:opacity-50 text-[#0B0F14] font-extrabold px-6 py-3 rounded-xl transition-all flex items-center justify-center gap-2 w-full sm:w-auto whitespace-nowrap ${
+              mode === 'snapshot' && (uploadedFilesCount > 0 || htmlInput.trim().length > 0)
+                ? 'ring-2 ring-[#00ff9d]/60 shadow-[0_0_24px_rgba(0,255,157,0.35)]'
+                : 'shadow-[0_0_20px_rgba(0,255,157,0.2)]'
+            }`}
           >
             {isProcessing ? (
               <>

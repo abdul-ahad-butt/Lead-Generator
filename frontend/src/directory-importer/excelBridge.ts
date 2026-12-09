@@ -305,6 +305,41 @@ export async function buildSelectedDirectoryWorkbook(
   return workbook;
 }
 
+/**
+ * Sanitize a user-supplied export filename and enforce the requested file extension.
+ */
+export function sanitizeExportFileName(
+  rawName: string | undefined | null,
+  extension: 'xlsx' | 'csv',
+  fallbackBase: string = 'directory-leads'
+): string {
+  const withoutExt = (rawName ?? '')
+    .trim()
+    .replace(/\.(xlsx|csv)$/i, '')
+    .trim();
+
+  let sanitized = '';
+  for (let i = 0; i < withoutExt.length; i++) {
+    const ch = withoutExt[i];
+    const code = withoutExt.charCodeAt(i);
+    if (code < 32 || '<>:"/\\|?*'.includes(ch)) {
+      sanitized += '-';
+    } else {
+      sanitized += ch;
+    }
+  }
+
+  const normalized = sanitized
+    .replace(/\s+/g, ' ')
+    .replace(/-+/g, '-')
+    .replace(/^[.\-\s]+|[.\-\s]+$/g, '')
+    .slice(0, 120)
+    .replace(/[.\-\s]+$/g, '');
+
+  const base = normalized.length > 0 ? normalized : fallbackBase;
+  return `${base}.${extension}`;
+}
+
 export async function exportSelectedDirectoryLeadsToExcel(
   directoryLeads: DirectoryLead[],
   selectedFields: ExtractableField[],
@@ -313,8 +348,7 @@ export async function exportSelectedDirectoryLeadsToExcel(
   if (directoryLeads.length === 0) return;
   const XLSX = await loadXlsx();
   const workbook = await buildSelectedDirectoryWorkbook(directoryLeads, selectedFields, options);
-  const rawName = options.fileName?.trim() || 'directory_leads.xlsx';
-  const safeFileName = rawName.endsWith('.xlsx') ? rawName : `${rawName}.xlsx`;
+  const safeFileName = sanitizeExportFileName(options.fileName, 'xlsx', 'directory_leads');
   XLSX.writeFile(workbook, safeFileName);
 }
 
@@ -350,7 +384,7 @@ export function exportDirectoryLeadsToCsv(
   const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
-  const safeFileName = fileName.endsWith('.csv') ? fileName : `${fileName}.csv`;
+  const safeFileName = sanitizeExportFileName(fileName, 'csv', 'directory_leads');
   link.href = url;
   link.setAttribute('download', safeFileName);
   document.body.appendChild(link);
@@ -477,8 +511,7 @@ export async function exportCombinedWorkbookToExcel(
 
   const XLSX = await loadXlsx();
   const workbook = await buildCombinedWorkbook(profiles, directoryLeads, options);
-  const rawName = options.fileName?.trim() || 'combined_leads.xlsx';
-  const safeFileName = rawName.endsWith('.xlsx') ? rawName : `${rawName}.xlsx`;
+  const safeFileName = sanitizeExportFileName(options.fileName, 'xlsx', 'combined_leads');
 
   XLSX.writeFile(workbook, safeFileName);
 }

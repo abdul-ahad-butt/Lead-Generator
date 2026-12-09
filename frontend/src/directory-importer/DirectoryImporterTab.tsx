@@ -11,6 +11,7 @@ import { LeadFilterBar, type LeadQuickFilter } from './LeadFilterBar.tsx';
 import { LeadPreviewList } from './LeadPreviewList.tsx';
 import {
   EnrichmentProgressBar,
+  ExtractionProgressBanner,
   ListingConfirmationCard,
 } from './ListingConfirmationCard.tsx';
 import { StatusBanner } from './StatusBanner.tsx';
@@ -35,6 +36,15 @@ export const DirectoryImporterTab = ({
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [quickFilter, setQuickFilter] = useState<LeadQuickFilter>('all');
   const healthAbortRef = useRef<AbortController | null>(null);
+  const resultsSectionRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (state.scrollToResultsSignal === 0) return;
+    const timer = window.setTimeout(() => {
+      resultsSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 100);
+    return () => window.clearTimeout(timer);
+  }, [state.scrollToResultsSignal]);
 
   const apiBaseUrl = getDirectoryApiBaseUrl();
   const healthUrl = `${apiBaseUrl}/api/directory-importer/health`;
@@ -229,24 +239,34 @@ export const DirectoryImporterTab = ({
         />
       )}
 
+      <ExtractionProgressBanner progress={state.extractionProgress} />
+
       <StatusBanner
         banner={state.statusBanner}
         onSwitchToHtml={() => {
           state.switchToSnapshotHtml();
           window.setTimeout(() => {
-            const targetEl =
+            const dropzoneEl = document.getElementById('snapshot-dropzone');
+            const textareaEl =
               document.getElementById('snapshot-html-textarea') ??
               document.getElementById('snapshot-source-input');
+            const targetEl = dropzoneEl ?? textareaEl;
             if (targetEl) {
               targetEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
-              targetEl.focus();
+            }
+            if (textareaEl) {
+              textareaEl.focus();
             }
           }, 120);
         }}
       />
 
       {state.evaluatedLeads.length > 0 && (
-        <div className="space-y-4 pt-3 border-t border-[#2A3138]">
+        <div
+          ref={resultsSectionRef}
+          id="directory-results-section"
+          className="space-y-4 pt-3 border-t border-[#2A3138] scroll-mt-4"
+        >
           <LeadFilterBar
             totalLeads={state.evaluatedLeads.length}
             selectedCount={state.selectedValidLeads.length}
@@ -272,6 +292,8 @@ export const DirectoryImporterTab = ({
           <ExportActionBar
             hasSelectedFields={state.extractionConfig.selectedFields.length > 0}
             exportCount={state.exportTargetCount}
+            exportFileName={state.exportFileName}
+            onExportFileNameChange={state.setExportFileName}
             isDbBusy={state.isDbBusy}
             sheetsToast={state.sheetsToast}
             onDownloadExcel={state.downloadSelectedExcel}

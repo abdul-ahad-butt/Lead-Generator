@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   CheckCircle2,
   FileCode2,
+  Info,
   Loader2,
   XCircle,
 } from 'lucide-react';
@@ -61,8 +62,10 @@ export const StatusBanner = ({
                 <AlertTriangle size={18} className="text-amber-400 shrink-0" />
               ) : banner.tone === 'success' ? (
                 <CheckCircle2 size={18} className="text-[#00ff9d] shrink-0" />
-              ) : (
+              ) : banner.kind === 'loading' ? (
                 <Loader2 size={18} className="text-sky-400 animate-spin shrink-0" />
+              ) : (
+                <Info size={18} className="text-sky-400 shrink-0" />
               )}
               <span>{banner.title}</span>
             </div>

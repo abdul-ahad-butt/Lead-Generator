@@ -228,9 +228,14 @@ export const ExtractionConfigPanel = ({
 
         <div className="space-y-3 pt-1">
           <div className="flex items-center justify-between gap-3">
-            <label htmlFor="skip-incomplete-toggle" className="text-xs sm:text-sm font-medium text-slate-300 cursor-pointer select-none">
-              Skip leads missing required fields
-            </label>
+            <div className="space-y-0.5">
+              <label htmlFor="skip-incomplete-toggle" className="text-xs sm:text-sm font-medium text-slate-300 cursor-pointer select-none block">
+                Skip leads missing required fields
+              </label>
+              <p className="text-[11px] text-slate-500">
+                Keep OFF to include every extracted lead and output <code className="font-mono text-slate-300">-----</code> for unfound columns.
+              </p>
+            </div>
             <div className="flex items-center gap-2.5 shrink-0">
               <span
                 className={`text-[11px] font-bold uppercase tracking-wider ${

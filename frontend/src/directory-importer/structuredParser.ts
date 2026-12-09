@@ -554,6 +554,8 @@ interface RawExtractedLead {
   website: string;
   hoursOrNotes: string;
   extractionSource: 'json-ld' | 'semantic-html';
+  cardSourceUrl?: string;
+  profileSlug?: string;
 }
 
 function extractLeadsFromJsonLdObject(
@@ -846,6 +848,23 @@ function containsContactSignal(el: HtmlElementNode): boolean {
 
   if (hasTelOrMailto) return true;
 
+  const hasMapsSignal =
+    findElements(
+      el,
+      (child) => {
+        const dataItemId = (child.attrs['data-item-id'] ?? '').toLowerCase();
+        return (
+          dataItemId.startsWith('phone:') ||
+          dataItemId === 'address' ||
+          dataItemId === 'authority' ||
+          hasClassToken(child, /(?:^|\b)(?:hfpxzc|UsdlK)(?:\b|[-_])/i)
+        );
+      },
+      { visibleOnly: true, stopAtMatch: true }
+    ).length > 0;
+
+  if (hasMapsSignal) return true;
+
   const hasAddress =
     findElements(el, (child) => child.tag === 'address', { visibleOnly: true }).length > 0;
   if (hasAddress) return true;
@@ -857,6 +876,9 @@ function containsContactSignal(el: HtmlElementNode): boolean {
 function isCandidateCardElement(el: HtmlElementNode): boolean {
   if (el.tag === 'article') return true;
   if (el.tag === 'li' || el.tag === 'tr') return true;
+  const role = (el.attrs['role'] ?? '').toLowerCase();
+  if (role === 'article') return true;
+  if (role === 'main' && Boolean(el.attrs['aria-label']?.trim())) return true;
   if (el.tag === 'section' || el.tag === 'div') {
     if (
       hasClassToken(
@@ -933,8 +955,198 @@ function looksLikeAddressLine(line: string): boolean {
   return false;
 }
 
+function extractSlugFromPath(rawUrlOrPath: string): string {
+  const cleaned = rawUrlOrPath.trim().split(/[?#]/)[0].replace(/\/+$/, '');
+  if (!cleaned) return '';
+  const seg = cleaned.split('/').filter(Boolean).pop() ?? '';
+  return seg
+    .replace(/\.html?$/i, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9-]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+}
+
+function extractCardProfileSlug(card: HtmlElementNode): string {
+  const profileLink = findElements(
+    card,
+    (el) =>
+      el.tag === 'a' &&
+      typeof el.attrs['href'] === 'string' &&
+      /(?:\/profile\/|\/attorneys?\/|\/lawyers?\/|\/firm\/|\/listing\/)/i.test(
+        el.attrs['href']
+      ),
+    { visibleOnly: true, stopAtMatch: true }
+  )[0];
+  if (profileLink?.attrs['href']) {
+    return extractSlugFromPath(profileLink.attrs['href']);
+  }
+  return '';
+}
+
+function tryParseGoogleMapsCard(card: HtmlElementNode): RawExtractedLead | null {
+  const mapsAnchor = findElements(
+    card,
+    (el) =>
+      el.tag === 'a' &&
+      (hasClassToken(el, /(?:^|\b)hfpxzc(?:\b|[-_])/i) ||
+        /google\.[^/]+\/maps\/place/i.test(el.attrs['href'] ?? '')),
+    { visibleOnly: true, stopAtMatch: true }
+  )[0];
+
+  const phoneBtn = findElements(
+    card,
+    (el) => (el.attrs['data-item-id'] ?? '').toLowerCase().startsWith('phone:'),
+    { visibleOnly: true, stopAtMatch: true }
+  )[0];
+  const addrBtn = findElements(
+    card,
+    (el) => (el.attrs['data-item-id'] ?? '').toLowerCase() === 'address',
+    { visibleOnly: true, stopAtMatch: true }
+  )[0];
+  const websiteBtn = findElements(
+    card,
+    (el) =>
+      el.tag === 'a' &&
+      ((el.attrs['data-item-id'] ?? '').toLowerCase() === 'authority' ||
+        /website/i.test(el.attrs['aria-label'] ?? '')),
+    { visibleOnly: true, stopAtMatch: true }
+  )[0];
+  const hoursEl = findElements(
+    card,
+    (el) =>
+      (el.attrs['data-item-id'] ?? '').toLowerCase() === 'oh' ||
+      hasClassToken(el, /(?:^|\b)t39EBf(?:\b|[-_])/i) ||
+      /hours/i.test(el.attrs['aria-label'] ?? ''),
+    { visibleOnly: true, stopAtMatch: true }
+  )[0];
+
+  const role = (card.attrs['role'] ?? '').toLowerCase();
+  const isMapsCard =
+    Boolean(mapsAnchor || phoneBtn || addrBtn || websiteBtn) ||
+    (role === 'article' &&
+      Boolean(card.attrs['aria-label']) &&
+      findElements(card, (el) => hasClassToken(el, /(?:^|\b)(?:W4Efsd|qBF1Pd|UsdlK)(?:\b|[-_])/i), {
+        visibleOnly: true,
+        stopAtMatch: true,
+      }).length > 0);
+
+  if (!isMapsCard) return null;
+
+  const titleEl = findElements(
+    card,
+    (el) =>
+      el.tag === 'h1' ||
+      hasClassToken(el, /(?:^|\b)(?:qBF1Pd|fontHeadlineSmall|DUwDvf)(?:\b|[-_])/i),
+    { visibleOnly: true, stopAtMatch: true }
+  )[0];
+
+  const companyOrFirm = normalizeWhitespace(
+    mapsAnchor?.attrs['aria-label'] ??
+      card.attrs['aria-label'] ??
+      (titleEl ? getVisibleText(titleEl) : '')
+  );
+
+  let phone = '';
+  if (phoneBtn) {
+    const itemId = phoneBtn.attrs['data-item-id'] ?? '';
+    const ariaPhone = (phoneBtn.attrs['aria-label'] ?? '').replace(/^phone:\s*/i, '');
+    phone =
+      ariaPhone ||
+      itemId.replace(/^phone:(?:tel:)?/i, '') ||
+      extractPhoneCandidateFromText(getVisibleText(phoneBtn));
+  }
+  if (!phone) {
+    const usdlk = findElements(
+      card,
+      (el) => hasClassToken(el, /(?:^|\b)UsdlK(?:\b|[-_])/i),
+      { visibleOnly: true, stopAtMatch: true }
+    )[0];
+    phone = (usdlk ? getVisibleText(usdlk) : '') || extractPhoneCandidateFromText(getVisibleText(card));
+  }
+
+  let address = '';
+  if (addrBtn) {
+    address =
+      (addrBtn.attrs['aria-label'] ?? '').replace(/^address:\s*/i, '').trim() ||
+      getVisibleText(addrBtn);
+  }
+
+  let website = websiteBtn?.attrs['href']?.trim() ?? '';
+  if (website && /google\.[^/]+\/maps/i.test(website)) {
+    website = '';
+  }
+
+  let hoursOrNotes = hoursEl
+    ? (hoursEl.attrs['aria-label'] ?? getVisibleText(hoursEl)).replace(/^hours:\s*/i, '').trim()
+    : '';
+
+  const visibleLines = getVisibleLines(card);
+  let practiceAreas = '';
+  const metaEls = findElements(
+    card,
+    (el) => hasClassToken(el, /(?:^|\b)(?:W4Efsd|DkEaL)(?:\b|[-_])/i),
+    { visibleOnly: true }
+  );
+  const metaTokens = [...metaEls.flatMap((el) => getVisibleLines(el)), ...visibleLines]
+    .flatMap((l) => l.split(/\s*[·•]\s*/))
+    .map((t) => normalizeWhitespace(t))
+    .filter(Boolean);
+
+  for (const token of metaTokens) {
+    if (token === companyOrFirm || token === phone) continue;
+    if (/^\d+(?:\.\d+)?$/.test(token) || /^\([\d,]+\)$/.test(token) || /^\$+$/.test(token)) continue;
+    if (/^(?:open|closed|opens|closes|temporarily closed|permanently closed)\b/i.test(token)) {
+      if (!hoursOrNotes && /(?:closes|opens|24\s*hours)/i.test(token)) {
+        hoursOrNotes = token;
+      }
+      continue;
+    }
+    if (
+      /\b(?:Open\s+24\s+hours|Open\b.*?\bCloses|Monday:|Tuesday:|Wednesday:|Thursday:|Friday:)\b/i.test(
+        token
+      )
+    ) {
+      if (!hoursOrNotes) hoursOrNotes = token;
+      continue;
+    }
+    if (!address && looksLikeAddressLine(token) && extractPhoneCandidateFromText(token) !== token) {
+      address = token;
+      continue;
+    }
+    if (
+      !practiceAreas &&
+      token.length >= 3 &&
+      token.length <= 55 &&
+      !looksLikeAddressLine(token) &&
+      extractPhoneCandidateFromText(token) !== token &&
+      !/\b(?:reviews?|stars?|directions?|website|share|save)\b/i.test(token)
+    ) {
+      practiceAreas = token;
+    }
+  }
+
+  if (!companyOrFirm && !phone && !address) return null;
+
+  return {
+    fullName: '',
+    companyOrFirm,
+    contactRole: '',
+    phone: normalizeWhitespace(phone),
+    practiceAreas,
+    email: '',
+    address: normalizeWhitespace(address),
+    website,
+    hoursOrNotes: normalizeWhitespace(hoursOrNotes),
+    extractionSource: 'semantic-html',
+    cardSourceUrl: mapsAnchor?.attrs['href']?.trim(),
+  };
+}
+
 function parseSemanticCard(card: HtmlElementNode): RawExtractedLead | null {
   if (!isElementVisible(card)) return null;
+
+  const mapsLead = tryParseGoogleMapsCard(card);
+  if (mapsLead) return mapsLead;
 
   const telLinks = findElements(
     card,
@@ -1181,9 +1393,9 @@ function parseSemanticCard(card: HtmlElementNode): RawExtractedLead | null {
     }
   }
 
-  // Also detect leadership prose (e.g. "Founding attorney Lisa R. Kane" or "CEO John Doe")
+  // Also detect leadership prose (e.g. "Founding attorney Lisa R. Kane" or "CEO: John Doe")
   const proseLeaderRegex =
-    /\b([Cc][Ee][Oo]|[Cc]hief\s+[Ee]xecutive\s+[Oo]fficer|[Cc]o-?[Ff]ounder|[Ff]ounding\s+[Aa]ttorney|[Ff]ounding\s+[Pp]artner|[Ff]ounder)\s+([A-Z][a-zA-Z.'-]+(?:\s+[A-Z]\.?)?\s+[A-Z][a-zA-Z.'-]+)/g;
+    /\b([Cc][Ee][Oo]|[Cc]hief\s+[Ee]xecutive\s+[Oo]fficer|[Cc]o-?[Ff]ounder|[Ff]ounding\s+[Aa]ttorney|[Ff]ounding\s+[Pp]artner|[Ff]ounder)(?:\s*[:—–-]\s*|\s*,\s*|\s+)([A-Z][a-zA-Z.'-]+(?:\s+[A-Z]\.?)?\s+[A-Z][a-zA-Z.'-]+)/g;
   let proseMatch = proseLeaderRegex.exec(visibleText);
   while (proseMatch !== null) {
     leadershipCandidates.push({ role: proseMatch[1], name: proseMatch[2] });
@@ -1275,6 +1487,7 @@ function parseSemanticCard(card: HtmlElementNode): RawExtractedLead | null {
     website,
     hoursOrNotes: normalizeWhitespace(hoursOrNotes),
     extractionSource: 'semantic-html',
+    profileSlug: extractCardProfileSlug(card) || undefined,
   };
 }
 
@@ -1345,8 +1558,33 @@ function getRawMatchKeys(lead: RawExtractedLead, localeHint: LeadLocale): string
   return keys;
 }
 
+function normalizeFirmMatchKey(companyOrFirm: string): string {
+  return normalizeWhitespace(companyOrFirm)
+    .toLowerCase()
+    .replace(
+      /\b(?:llp|llc|pllc|inc|ltd|limited|p\.?c\.?|p\.?a\.?|law\s+firm|law\s+office|law\s+offices|law\s+group|legal\s+group|and)\b/g,
+      ' '
+    )
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+}
+
 function enrichRawLead(target: RawExtractedLead, source: RawExtractedLead): void {
-  if (!target.fullName && source.fullName) target.fullName = source.fullName;
+  if (source.fullName) {
+    if (!target.fullName) {
+      target.fullName = source.fullName;
+      if (!target.contactRole && source.contactRole) {
+        target.contactRole = source.contactRole;
+      }
+    } else if (source.contactRole) {
+      const targetTier = normalizeLeadershipRole(target.contactRole).tier;
+      const sourceTier = normalizeLeadershipRole(source.contactRole).tier;
+      if (sourceTier <= 3 && sourceTier < targetTier) {
+        target.fullName = source.fullName;
+        target.contactRole = normalizeLeadershipRole(source.contactRole).label;
+      }
+    }
+  }
   if (!target.companyOrFirm && source.companyOrFirm) target.companyOrFirm = source.companyOrFirm;
   if (!target.contactRole && source.contactRole) target.contactRole = source.contactRole;
   if (!target.phone && source.phone) target.phone = source.phone;
@@ -1355,6 +1593,7 @@ function enrichRawLead(target: RawExtractedLead, source: RawExtractedLead): void
   if (!target.address && source.address) target.address = source.address;
   if (!target.website && source.website) target.website = source.website;
   if (!target.hoursOrNotes && source.hoursOrNotes) target.hoursOrNotes = source.hoursOrNotes;
+  if (!target.profileSlug && source.profileSlug) target.profileSlug = source.profileSlug;
 }
 
 export function detectDirectoryListingSummary(
@@ -1427,30 +1666,27 @@ export interface ParseDirectoryOptions {
   config?: Partial<ExtractionConfig>;
 }
 
-export function parseDirectoryHtml(
+function extractSingleDocumentRawLeads(
   html: string,
-  options: ParseDirectoryOptions = {},
-  robotsAllowed: boolean = true,
-  initialWarnings: string[] = []
-): ImportResponse {
-  const localeHint = options.locale ?? 'auto';
-  const sourceUrl = options.sourceUrl ?? 'local-html-snapshot';
-  const warnings = [...initialWarnings];
-
-  if (!html || !html.trim()) {
-    return {
-      leads: [],
-      duplicatesSkipped: 0,
-      warnings: [...warnings, 'HTML input is empty.'],
-      robotsAllowed,
-    };
-  }
-
+  sourceUrl: string,
+  localeHint: LeadLocale,
+  warnings: string[]
+): Array<RawExtractedLead & { batchSourceUrl: string }> {
   const root = parseHtmlDocument(html);
   const pass1 = parseJsonLdPass(root);
   warnings.push(...pass1.warnings);
 
   const pass2 = parseSemanticHtmlPass(root);
+  const pageCanonical = findElements(
+    root,
+    (el) =>
+      (el.tag === 'link' && (el.attrs['rel'] ?? '').toLowerCase() === 'canonical') ||
+      (el.tag === 'meta' && (el.attrs['property'] ?? '').toLowerCase() === 'og:url'),
+    { stopAtMatch: true }
+  )[0];
+  const canonicalUrl =
+    pageCanonical?.attrs['href'] ?? pageCanonical?.attrs['content'] ?? sourceUrl;
+  const batchSlug = extractSlugFromPath(canonicalUrl) || extractSlugFromPath(sourceUrl);
 
   // Merge cross-pass dual markup (JSON-LD + visible HTML for the exact same listing)
   // while preserving intentional intra-pass duplicate listings so deduplicator counts them.
@@ -1492,9 +1728,24 @@ export function parseDirectoryHtml(
     }
   }
 
+  return combinedRaw.map((raw) => ({
+    ...raw,
+    profileSlug: raw.profileSlug || batchSlug || undefined,
+    batchSourceUrl: raw.cardSourceUrl || sourceUrl,
+  }));
+}
+
+function finalizeParsedRawLeads(
+  combinedRaw: Array<RawExtractedLead & { batchSourceUrl: string }>,
+  options: ParseDirectoryOptions,
+  robotsAllowed: boolean,
+  warnings: string[]
+): ImportResponse {
+  const localeHint = options.locale ?? 'auto';
+
   if (combinedRaw.length === 0) {
     warnings.push(
-      'No attorney or business leads with Schema.org JSON-LD or semantic contact elements were found.'
+      '0 contact cards found in this HTML—save the fully loaded listing page via Ctrl+S (Webpage, HTML Only).'
     );
   }
 
@@ -1527,7 +1778,7 @@ export function parseDirectoryHtml(
       website: raw.website,
       hoursOrNotes: raw.hoursOrNotes,
       locale: resolvedLocale,
-      sourceUrl,
+      sourceUrl: raw.batchSourceUrl,
       isDuplicate: false,
       isValid: Boolean(
         (raw.fullName || raw.companyOrFirm) && (phoneParsed.valid || Boolean(raw.email))
@@ -1604,4 +1855,119 @@ export function parseDirectoryHtml(
     totalFoundBeforeLimit,
     filteredIncompleteCount,
   };
+}
+
+export function parseDirectoryHtml(
+  html: string,
+  options: ParseDirectoryOptions = {},
+  robotsAllowed: boolean = true,
+  initialWarnings: string[] = []
+): ImportResponse {
+  const localeHint = options.locale ?? 'auto';
+  const sourceUrl = options.sourceUrl ?? 'local-html-snapshot';
+  const warnings = [...initialWarnings];
+
+  if (!html || !html.trim()) {
+    return {
+      leads: [],
+      duplicatesSkipped: 0,
+      warnings: [...warnings, 'Upload a saved .html file or paste HTML first.'],
+      robotsAllowed,
+    };
+  }
+
+  const combinedRaw = extractSingleDocumentRawLeads(html, sourceUrl, localeHint, warnings);
+  return finalizeParsedRawLeads(combinedRaw, options, robotsAllowed, warnings);
+}
+
+/**
+ * Parses one or more saved HTML files together (e.g. a directory listing page + saved firm profile pages)
+ * and intelligently merges & enriches matching firms across files before deduplication.
+ */
+export function parseDirectorySnapshots(
+  batches: Array<{ html: string; sourceUrl: string }>,
+  options: ParseDirectoryOptions = {},
+  robotsAllowed: boolean = true,
+  initialWarnings: string[] = []
+): ImportResponse {
+  const localeHint = options.locale ?? 'auto';
+  const warnings = [...initialWarnings];
+
+  const validBatches = batches.filter((b) => b.html && b.html.trim());
+  if (validBatches.length === 0) {
+    return {
+      leads: [],
+      duplicatesSkipped: 0,
+      warnings: [...warnings, 'Upload a saved .html file or paste HTML first.'],
+      robotsAllowed,
+    };
+  }
+
+  if (validBatches.length === 1) {
+    return parseDirectoryHtml(
+      validBatches[0].html,
+      { ...options, sourceUrl: validBatches[0].sourceUrl || options.sourceUrl },
+      robotsAllowed,
+      warnings
+    );
+  }
+
+  const mergedRaw: Array<RawExtractedLead & { batchSourceUrl: string }> = [];
+
+  const findCrossFileMatch = (
+    incoming: RawExtractedLead & { batchSourceUrl: string }
+  ): (RawExtractedLead & { batchSourceUrl: string }) | undefined => {
+    const incomingEmail = incoming.email ? normalizeEmail(incoming.email) : '';
+    const incomingPhone = formatPhoneForLocale(
+      incoming.phone,
+      resolveLocale(localeHint, incoming)
+    ).digits;
+    const incomingFirm = normalizeFirmMatchKey(incoming.companyOrFirm);
+    const incomingSlug = incoming.profileSlug ?? '';
+
+    return mergedRaw.find((existing) => {
+      if (incomingEmail && existing.email && normalizeEmail(existing.email) === incomingEmail) {
+        return true;
+      }
+      if (incomingPhone.length >= 7 && existing.phone) {
+        const existingPhone = formatPhoneForLocale(
+          existing.phone,
+          resolveLocale(localeHint, existing)
+        ).digits;
+        if (existingPhone === incomingPhone) return true;
+      }
+      if (incomingSlug && existing.profileSlug && existing.profileSlug === incomingSlug) {
+        return true;
+      }
+      if (incomingFirm.length >= 4 && existing.companyOrFirm) {
+        const existingFirm = normalizeFirmMatchKey(existing.companyOrFirm);
+        if (
+          existingFirm === incomingFirm ||
+          (existingFirm.length >= 6 && incomingFirm.includes(existingFirm)) ||
+          (incomingFirm.length >= 6 && existingFirm.includes(incomingFirm))
+        ) {
+          return true;
+        }
+      }
+      return false;
+    });
+  };
+
+  for (let i = 0; i < validBatches.length; i++) {
+    const batch = validBatches[i];
+    const batchLeads = extractSingleDocumentRawLeads(batch.html, batch.sourceUrl, localeHint, warnings);
+
+    for (const incoming of batchLeads) {
+      if (i > 0) {
+        const existing = findCrossFileMatch(incoming);
+        if (existing) {
+          enrichRawLead(existing, incoming);
+          continue;
+        }
+      }
+      mergedRaw.push(incoming);
+    }
+  }
+
+  return finalizeParsedRawLeads(mergedRaw, options, robotsAllowed, warnings);
 }

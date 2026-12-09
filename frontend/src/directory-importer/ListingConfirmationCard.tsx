@@ -116,3 +116,53 @@ export const EnrichmentProgressBar = ({
     </div>
   );
 };
+
+export interface ExtractionProgressState {
+  percent: number;
+  label: string;
+}
+
+interface ExtractionProgressBannerProps {
+  progress: ExtractionProgressState | null;
+}
+
+export const ExtractionProgressBanner = ({ progress }: ExtractionProgressBannerProps) => {
+  if (!progress) return null;
+  const safePercent = Math.max(0, Math.min(100, Math.round(progress.percent)));
+  const isComplete = safePercent >= 100;
+
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      className="rounded-xl border border-[#00ff9d]/35 bg-[#00ff9d]/[0.07] px-4 py-3 space-y-2.5"
+    >
+      <div className="flex items-center justify-between gap-3">
+        <div className="flex items-center gap-2 text-xs sm:text-sm font-semibold text-white min-w-0">
+          {isComplete ? (
+            <CheckCircle2 size={16} className="text-[#00ff9d] shrink-0" />
+          ) : (
+            <Loader2 size={16} className="animate-spin text-[#00ff9d] shrink-0" />
+          )}
+          <span className="truncate">{progress.label}</span>
+        </div>
+        <span className="text-xs font-bold tabular-nums text-[#00ff9d] shrink-0">
+          {safePercent}%
+        </span>
+      </div>
+      <div
+        role="progressbar"
+        aria-label="Lead extraction progress"
+        aria-valuenow={safePercent}
+        aria-valuemin={0}
+        aria-valuemax={100}
+        className="w-full h-2.5 rounded-full bg-[#0d1117] border border-[#2A3138] overflow-hidden"
+      >
+        <div
+          className="h-full rounded-full bg-gradient-to-r from-[#00ff9d] to-emerald-400 transition-all duration-300 ease-out"
+          style={{ width: `${safePercent}%` }}
+        />
+      </div>
+    </div>
+  );
+};

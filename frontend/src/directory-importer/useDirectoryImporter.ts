@@ -17,10 +17,10 @@ import {
 import {
   DEFAULT_EXTRACTION_CONFIG,
   detectDirectoryListingSummary,
-  parseDirectoryHtml,
+  extractSearchHintFromUrl,
+  parseDirectorySnapshots,
 } from './structuredParser.ts';
 import {
-  deduplicateLeads,
   evaluatePreviewLeads,
   normalizeEmail,
   normalizePhoneDigits,
@@ -31,8 +31,10 @@ import {
   exportCombinedWorkbookToExcel,
   exportDirectoryLeadsToCsv,
   exportSelectedDirectoryLeadsToExcel,
+  sanitizeExportFileName,
 } from './excelBridge.ts';
 import { enrichSingleLeadFromWebsite } from './websiteEnricher.ts';
+import type { ExtractionProgressState } from './ListingConfirmationCard.tsx';
 import type { LeadEditDraft } from './LeadPreviewList.tsx';
 
 export type ImportMode = 'url' | 'snapshot';
@@ -48,12 +50,29 @@ function createInitialExtractionConfig(): ExtractionConfig {
 
 export interface StatusBannerState {
   tone: 'info' | 'success' | 'warning' | 'error';
+  kind?: 'loading' | 'info' | 'success' | 'warning' | 'error';
   title: string;
   detail: string;
   robotsStatus?: 'allowed' | 'disallowed' | 'unknown';
   warnings?: string[];
   sourceUrl?: string;
   showFallbackActions?: boolean;
+}
+
+function buildDefaultExportFileName(rawHint?: string): string {
+  const today = new Date().toISOString().slice(0, 10);
+  if (!rawHint || !rawHint.trim()) {
+    return `directory-leads-${today}`;
+  }
+  const slug = rawHint
+    .trim()
+    .toLowerCase()
+    .replace(/\.(html?|xlsx|csv)$/i, '')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 64)
+    .replace(/-+$/g, '');
+  return slug ? `${slug}-${today}` : `directory-leads-${today}`;
 }
 
 interface PendingImportState {
@@ -91,6 +110,9 @@ export function useDirectoryImporter(
   const [sheetsToast, setSheetsToast] = useState<string | null>(null);
   const [pendingConfirmation, setPendingConfirmation] = useState<PendingImportState | null>(null);
   const [enrichmentProgress, setEnrichmentProgress] = useState<EnrichmentProgressState | null>(null);
+  const [extractionProgress, setExtractionProgress] = useState<ExtractionProgressState | null>(null);
+  const [scrollToResultsSignal, setScrollToResultsSignal] = useState<number>(0);
+  const [exportFileName, setExportFileName] = useState<string>(() => buildDefaultExportFileName());
 
   const [leads, setLeads] = useState<DirectoryLead[]>([]);
   const [duplicatesSkipped, setDuplicatesSkipped] = useState<number>(0);
@@ -101,6 +123,16 @@ export function useDirectoryImporter(
   const [editDraft, setEditDraft] = useState<LeadEditDraft | null>(null);
 
   const enrichAbortRef = useRef<AbortController | null>(null);
+  const extractionTimerRef = useRef<number | null>(null);
+  const hasEditedFileNameRef = useRef<boolean>(false);
+
+  useEffect(() => {
+    return () => {
+      if (extractionTimerRef.current !== null) {
+        window.clearTimeout(extractionTimerRef.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (!sheetsToast) return;
@@ -188,72 +220,117 @@ export function useDirectoryImporter(
 
   const executePendingImport = async (pending: PendingImportState) => {
     const effectiveMax = pending.confirmLimit;
-    const allWarnings: string[] = [...pending.warnings];
-    let rawCollected: DirectoryLead[] = [];
+    if (extractionTimerRef.current !== null && typeof window !== 'undefined') {
+      window.clearTimeout(extractionTimerRef.current);
+      extractionTimerRef.current = null;
+    }
 
-    for (const batch of pending.batches) {
-      const res = parseDirectoryHtml(
-        batch.html,
+    setPendingConfirmation(null);
+    setExtractionProgress({
+      percent: 15,
+      label: `Parsing ${pending.batches.length} HTML snapshot${pending.batches.length === 1 ? '' : 's'}...`,
+    });
+    await new Promise<void>((resolve) => setTimeout(resolve, 20));
+
+    try {
+      setExtractionProgress({
+        percent: 50,
+        label: 'Extracting companies, contacts, phones & addresses...',
+      });
+      await new Promise<void>((resolve) => setTimeout(resolve, 20));
+
+      const parsedRes = parseDirectorySnapshots(
+        pending.batches,
         {
           locale,
-          sourceUrl: batch.sourceUrl,
+          sourceUrl: pending.batches[0]?.sourceUrl,
           activeProfiles,
           config: { ...extractionConfig, maxLeads: null },
         },
         pending.robotsStatus === 'allowed',
-        []
+        pending.warnings
       );
-      allWarnings.push(...res.warnings);
-      rawCollected.push(...res.leads);
-    }
 
-    // Re-assign unique IDs across multi-file batches & deduplicate across files
-    rawCollected = rawCollected.map((l, idx) => ({ ...l, id: `dir-lead-${idx + 1}` }));
-    const crossDedup = deduplicateLeads(rawCollected, activeProfiles);
-    let finalLeads = crossDedup.leads;
+      setExtractionProgress({
+        percent: 80,
+        label: `Merging & deduplicating ${parsedRes.leads.length} lead${parsedRes.leads.length === 1 ? '' : 's'}...`,
+      });
+      await new Promise<void>((resolve) => setTimeout(resolve, 20));
 
-    if (effectiveMax !== null && effectiveMax > 0 && finalLeads.length > effectiveMax) {
-      allWarnings.push(`Showing ${effectiveMax} of ${finalLeads.length} extracted leads`);
-      finalLeads = finalLeads.slice(0, effectiveMax);
-    }
+      const allWarnings = [...parsedRes.warnings];
+      let finalLeads = parsedRes.leads;
 
-    setPendingConfirmation(null);
-    setLeads(finalLeads);
-    setDuplicatesSkipped(crossDedup.duplicatesSkipped);
-    setSelectedIds(new Set(finalLeads.filter((l) => !l.isDuplicate).map((l) => l.id)));
-    setMergedSessionPhoneKeys(new Set());
-    setMergedLeadIds(new Set());
-    setEditingId(null);
-    setEditDraft(null);
+      if (effectiveMax !== null && effectiveMax > 0 && finalLeads.length > effectiveMax) {
+        allWarnings.push(`Showing ${effectiveMax} of ${finalLeads.length} extracted leads`);
+        finalLeads = finalLeads.slice(0, effectiveMax);
+      }
 
-    const dedupWarnings = [...new Set(allWarnings)];
+      setLeads(finalLeads);
+      setDuplicatesSkipped(parsedRes.duplicatesSkipped);
+      setSelectedIds(new Set(finalLeads.filter((l) => !l.isDuplicate).map((l) => l.id)));
+      setMergedSessionPhoneKeys(new Set());
+      setMergedLeadIds(new Set());
+      setEditingId(null);
+      setEditDraft(null);
 
-    if (finalLeads.length === 0) {
+      const dedupWarnings = [...new Set(allWarnings)];
+
+      if (finalLeads.length === 0) {
+        setExtractionProgress(null);
+        setStatusBanner({
+          tone: 'warning',
+          kind: 'warning',
+          title: 'No Matching Leads Extracted',
+          detail:
+            dedupWarnings.find((w) => w.includes('0 contact cards')) ??
+            dedupWarnings[dedupWarnings.length - 1] ??
+            '0 contact cards found in this HTML—save the fully loaded listing page via Ctrl+S (Webpage, HTML Only).',
+          robotsStatus: pending.robotsStatus,
+          warnings: dedupWarnings,
+        });
+        return;
+      }
+
+      setExtractionProgress({
+        percent: 100,
+        label: `Extraction complete — ${finalLeads.length} lead${finalLeads.length === 1 ? '' : 's'} ready!`,
+      });
+      setScrollToResultsSignal((prev) => prev + 1);
+
+      if (typeof window !== 'undefined') {
+        extractionTimerRef.current = window.setTimeout(() => {
+          setExtractionProgress(null);
+          extractionTimerRef.current = null;
+        }, 2400);
+      }
+
       setStatusBanner({
-        tone: 'warning',
-        title: 'No Matching Leads Extracted',
+        tone: 'success',
+        kind: 'success',
+        title: `Extracted ${finalLeads.length} Compliant Lead${finalLeads.length === 1 ? '' : 's'}`,
         detail:
-          dedupWarnings[dedupWarnings.length - 1] ??
-          'Verify Schema.org JSON-LD or semantic HTML markup, or relax required field filters.',
+          parsedRes.duplicatesSkipped > 0
+            ? `Deduplicated and skipped ${parsedRes.duplicatesSkipped} duplicate row${parsedRes.duplicatesSkipped === 1 ? '' : 's'}.`
+            : 'All extracted leads passed deduplication and locale normalization.',
         robotsStatus: pending.robotsStatus,
         warnings: dedupWarnings,
       });
-      return;
-    }
 
-    setStatusBanner({
-      tone: 'success',
-      title: `Extracted ${finalLeads.length} Compliant Lead${finalLeads.length === 1 ? '' : 's'}`,
-      detail:
-        crossDedup.duplicatesSkipped > 0
-          ? `Deduplicated and skipped ${crossDedup.duplicatesSkipped} duplicate row${crossDedup.duplicatesSkipped === 1 ? '' : 's'}.`
-          : 'All extracted leads passed deduplication and locale normalization.',
-      robotsStatus: pending.robotsStatus,
-      warnings: dedupWarnings,
-    });
-
-    if (enrichFromWebsite) {
-      await runWebsiteEnrichment(finalLeads);
+      if (enrichFromWebsite) {
+        await runWebsiteEnrichment(finalLeads);
+      }
+    } catch (error) {
+      setExtractionProgress(null);
+      setStatusBanner({
+        tone: 'error',
+        kind: 'error',
+        title: 'HTML Extraction Error',
+        detail:
+          error instanceof Error
+            ? error.message
+            : 'Unexpected error while parsing the HTML snapshot.',
+        robotsStatus: pending.robotsStatus,
+      });
     }
   };
 
@@ -264,8 +341,10 @@ export function useDirectoryImporter(
       retrying_backoff: 'Rate-Limit Backoff',
       fetching: 'Fetching Directory Page',
     };
+    const isErrorStage = event.stage === 'blocked' || event.stage === 'error';
     setStatusBanner({
-      tone: event.stage === 'blocked' || event.stage === 'error' ? 'error' : 'info',
+      tone: isErrorStage ? 'error' : 'info',
+      kind: isErrorStage ? 'error' : 'loading',
       title: titles[event.stage] ?? 'Validating URL',
       detail: event.message,
     });
@@ -273,9 +352,11 @@ export function useDirectoryImporter(
 
   const handleImportFromUrl = async () => {
     setPendingConfirmation(null);
+    setExtractionProgress(null);
     setIsProcessing(true);
     setStatusBanner({
       tone: 'info',
+      kind: 'loading',
       title: 'Starting Compliant Fetch',
       detail: `Validating URL, checking robots.txt, and identifying as ${IMPORTER_USER_AGENT}...`,
     });
@@ -296,6 +377,7 @@ export function useDirectoryImporter(
         .trim();
       setStatusBanner({
         tone: 'error',
+        kind: 'error',
         title:
           result.robotsStatus === 'disallowed'
             ? 'Disallowed by robots.txt'
@@ -315,6 +397,22 @@ export function useDirectoryImporter(
       return;
     }
 
+    if (!hasEditedFileNameRef.current) {
+      const hint = extractSearchHintFromUrl(result.finalUrl || urlInput);
+      const hintSlug = [hint.query, hint.location].filter(Boolean).join('-');
+      if (hintSlug) {
+        setExportFileName(buildDefaultExportFileName(hintSlug));
+      } else {
+        try {
+          const parsedUrl = new URL(result.finalUrl || urlInput);
+          const tail = parsedUrl.pathname.split('/').filter(Boolean).pop() ?? parsedUrl.hostname;
+          setExportFileName(buildDefaultExportFileName(tail));
+        } catch {
+          // Keep default dated filename
+        }
+      }
+    }
+
     const summary = detectDirectoryListingSummary(result.html);
     setPendingConfirmation({
       batches: [{ html: result.html, sourceUrl: result.finalUrl || urlInput }],
@@ -325,6 +423,7 @@ export function useDirectoryImporter(
     });
     setStatusBanner({
       tone: 'info',
+      kind: 'info',
       title: 'Directory Page Fetched',
       detail: `Confirm extraction below (${summary.currentPageCount} listing${summary.currentPageCount === 1 ? '' : 's'} detected on page).`,
       robotsStatus: result.robotsStatus ?? 'allowed',
@@ -407,8 +506,12 @@ export function useDirectoryImporter(
         setHtmlInput(loaded.map((f) => `<!-- ${f.name} -->\n${f.html}`).join('\n\n'));
         setSnapshotSource(`${loaded.length} saved HTML files`);
       }
+      if (!hasEditedFileNameRef.current && loaded.length > 0) {
+        setExportFileName(buildDefaultExportFileName(loaded[0].name));
+      }
       setStatusBanner({
         tone: 'info',
+        kind: 'info',
         title: `Loaded ${loaded.length} HTML File${loaded.length === 1 ? '' : 's'}`,
         detail: `${totalKb.toFixed(1)} KB ready. Click "Extract Leads" to inspect the 10-column table and export to Excel or Google Sheets.`,
       });
@@ -622,6 +725,13 @@ export function useDirectoryImporter(
     },
     cancelPendingImport: () => setPendingConfirmation(null),
     enrichmentProgress,
+    extractionProgress,
+    scrollToResultsSignal,
+    exportFileName,
+    setExportFileName: (name: string) => {
+      hasEditedFileNameRef.current = true;
+      setExportFileName(name);
+    },
     stopEnrichment: () => enrichAbortRef.current?.abort(),
     evaluatedLeads,
     selectedValidLeads,
@@ -689,6 +799,10 @@ export function useDirectoryImporter(
     deselectAllLeads: () => setSelectedIds(new Set()),
     clearResults: () => {
       enrichAbortRef.current?.abort();
+      if (extractionTimerRef.current !== null && typeof window !== 'undefined') {
+        window.clearTimeout(extractionTimerRef.current);
+        extractionTimerRef.current = null;
+      }
       setLeads([]);
       setSelectedIds(new Set());
       setDuplicatesSkipped(0);
@@ -697,15 +811,17 @@ export function useDirectoryImporter(
       setEditingId(null);
       setEditDraft(null);
       setPendingConfirmation(null);
+      setExtractionProgress(null);
       setStatusBanner(null);
     },
     switchToSnapshotHtml: () => {
       setMode('snapshot');
       setStatusBanner({
         tone: 'info',
+        kind: 'info',
         title: 'Switched to Paste / Upload Saved HTML',
         detail:
-          'Press Ctrl+S (Cmd+S on Mac) in your open directory browser tab to save the page as .html, then upload or drop it below.',
+          'Press Ctrl+S (Cmd+S on Mac) in your open directory browser tab to save the page as .html, then upload or drop it in the saved HTML dropzone above.',
       });
     },
     downloadSelectedExcel: () => {
@@ -713,7 +829,7 @@ export function useDirectoryImporter(
         exportTargetLeads,
         extractionConfig.selectedFields,
         {
-          fileName: `${baseFileName}_directory_leads.xlsx`,
+          fileName: sanitizeExportFileName(exportFileName, 'xlsx', `${baseFileName}_directory_leads`),
         }
       );
     },
@@ -721,11 +837,14 @@ export function useDirectoryImporter(
       exportDirectoryLeadsToCsv(
         exportTargetLeads,
         extractionConfig.selectedFields,
-        `${baseFileName}_directory_leads.csv`
+        sanitizeExportFileName(exportFileName, 'csv', `${baseFileName}_directory_leads`)
       ),
     downloadCombinedExcel: () => {
+      const combinedBase = exportFileName.trim()
+        ? `${exportFileName.trim().replace(/\.(xlsx|csv)$/i, '')}-combined`
+        : `${baseFileName}_combined`;
       void exportCombinedWorkbookToExcel(activeProfiles, exportTargetLeads, {
-        fileName: `${baseFileName}_combined.xlsx`,
+        fileName: sanitizeExportFileName(combinedBase, 'xlsx', `${baseFileName}_combined`),
         selectedFields: extractionConfig.selectedFields,
       });
     },
